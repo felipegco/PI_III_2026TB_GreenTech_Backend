@@ -1,75 +1,18 @@
-"""
-Extração "OCR" simples de notas fiscais.
+"""Leitura de reserva: expressões regulares sobre o texto corrido do PDF.
 
-Este módulo NÃO usa um motor de OCR real (Tesseract, etc). Ele:
-
-1. Extrai o texto embutido de arquivos PDF (funciona bem para notas fiscais
-   eletrônicas em PDF, que já têm o texto na camada digital do arquivo).
-2. Aplica um conjunto de expressões regulares heurísticas sobre esse texto
-   para tentar identificar número da nota, data de emissão, fornecedor e a
-   lista de itens (descrição, quantidade, unidade e valor).
-
-Limitações conhecidas (documentadas de propósito, para evoluir depois):
-- Imagens (jpg/png) e PDFs escaneados (sem camada de texto) NÃO são
-  suportados nesta versão: não há OCR de imagem real. Nesses casos a
-  extração retorna texto vazio e a view devolve um erro amigável.
-- As regras de regex foram desenhadas para o formato "genérico" de notas
-  fiscais brasileiras (DANFE). Notas com layout muito diferente podem exigir
-  ajuste nas expressões abaixo.
-
-Para evoluir no futuro: trocar `extrair_texto_arquivo` por uma implementação
-que rode Tesseract/pdf2image sobre imagens e PDFs escaneados, mantendo a
-mesma interface (recebe um arquivo, devolve uma string de texto).
+É a versão anterior do importador. Só entra quando o DANFE não tem uma tabela de produtos
+reconhecível pelo leitor por posição (danfe.py), para notas fora do padrão que já funcionavam.
 """
 
-import io
 import re
 from datetime import datetime
 
-from pypdf import PdfReader
-
-
-class NotaFiscalOcrError(Exception):
-    """Erro esperado (arquivo inválido / sem texto extraível)."""
-
+from .comum import NotaFiscalErro, conferir_itens, nota_vazia
 
 UNIDADES_CONHECIDAS = (
     "kg", "g", "l", "ml", "un", "und", "unid", "unidade",
     "cx", "caixa", "pct", "pacote", "sc", "saco", "dz", "duzia", "dúzia",
 )
-
-
-def extrair_texto_arquivo(arquivo) -> str:
-    """
-    Recebe um arquivo do request (InMemoryUploadedFile) e devolve o texto
-    extraível dele. Só sabemos extrair texto de PDFs com camada de texto.
-    """
-    nome = (arquivo.name or "").lower()
-
-    if not nome.endswith(".pdf"):
-        # Imagem (jpg/png/etc) ou outro formato: sem OCR real, não há texto.
-        raise NotaFiscalOcrError(
-            "No momento só é possível extrair dados automaticamente de notas "
-            "fiscais em PDF (com texto selecionável). Suporte a imagens "
-            "escaneadas (OCR de imagem) ainda não foi implementado."
-        )
-
-    try:
-        conteudo = arquivo.read()
-        leitor = PdfReader(io.BytesIO(conteudo))
-        texto = "\n".join((pagina.extract_text() or "") for pagina in leitor.pages)
-    except Exception as exc:
-        raise NotaFiscalOcrError(f"Não foi possível ler o PDF enviado: {exc}")
-
-    texto = texto.strip()
-    if not texto:
-        raise NotaFiscalOcrError(
-            "O PDF enviado não possui texto extraível (provavelmente é uma "
-            "digitalização/escaneamento). Suporte a OCR de imagem ainda não "
-            "foi implementado."
-        )
-
-    return texto
 
 
 def _extrair_numero(texto: str) -> str | None:
@@ -229,22 +172,21 @@ def _extrair_itens(texto: str) -> list[dict]:
     return _extrair_itens_danfe(texto) or _extrair_itens_simples(texto)
 
 
-def extrair_dados_nota(texto: str) -> dict:
-    """Aplica as heurísticas de regex e devolve o dicionário no formato
-    esperado pelo frontend: { numero, dataEmissao, fornecedor, itens }.
-    """
+def ler(texto: str) -> dict:
     itens = _extrair_itens(texto)
-
     if not itens:
-        raise NotaFiscalOcrError(
-            "Não foi possível identificar os itens da nota fiscal a partir "
-            "do texto extraído. Verifique o arquivo ou ajuste manualmente "
-            "os dados antes de confirmar a entrada em estoque."
+        raise NotaFiscalErro(
+            "Não foi possível identificar os itens da nota. Envie o XML da NF-e "
+            "ou preencha os itens manualmente."
         )
-
-    return {
-        "numero": _extrair_numero(texto),
-        "dataEmissao": _extrair_data_emissao(texto),
-        "fornecedor": _extrair_fornecedor(texto),
-        "itens": itens,
-    }
+    nota = nota_vazia()
+    nota.update(
+        origem="texto",
+        numero=_extrair_numero(texto),
+        dataEmissao=_extrair_data_emissao(texto),
+        fornecedor=_extrair_fornecedor(texto),
+        itens=itens,
+    )
+    nota["avisos"].append("Leitura aproximada: o layout da nota não foi reconhecido. Revise todos os campos.")
+    conferir_itens(nota)
+    return nota

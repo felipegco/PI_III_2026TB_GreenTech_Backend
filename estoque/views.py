@@ -4,11 +4,11 @@ from rest_framework import viewsets, status
 from rest_framework.views import APIView
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
-from .models import Estoque
+from .models import Estoque, NotaFiscalImportada
 from .serializers import EstoqueSerializer
-from .ocr_utils import extrair_texto_arquivo, extrair_dados_nota, NotaFiscalOcrError
+from .nota_fiscal import NotaFiscalErro, ler_nota
 from insumo.models import Insumo, MovimentacaoInsumo
 
 
@@ -72,26 +72,24 @@ class EstoqueViewSet(viewsets.ModelViewSet):
 
 class OcrNotaFiscalView(APIView):
     """
-    POST /api/estoque/ocr-nota-fiscal/
+    POST /api/estoque/ocr-nota-fiscal/  (multipart, campo "documento")
 
-    Recebe um arquivo (campo "documento", multipart/form-data) e devolve
-    os dados extraídos da nota fiscal no formato:
+    Lê a NF-e e devolve os dados para o usuário revisar antes de lançar no estoque:
 
         {
-            "numero": "000.142.891",
-            "dataEmissao": "2026-09-01",
-            "fornecedor": "AgroQuímica Soluções Rurais Ltda",
-            "itens": [
-                {"descricao": "Nitrato de Cálcio", "quantidade": 50, "unidade": "kg", "valor": 450.0}
-            ]
+            "origem": "xml" | "danfe" | "texto",   # qual leitura foi usada (ver estoque/nota_fiscal)
+            "chaveAcesso": "3526...", "numero": "1234", "serie": "1", "dataEmissao": "2026-09-15",
+            "fornecedor": "...", "cnpjFornecedor": "12345678000199", "valorTotal": 400.0,
+            "itens": [{"codigo", "descricao", "ncm", "unidade", "quantidade", "valorUnitario", "valor", "conferir"?}],
+            "avisos": ["..."]                      # o que o usuário deve conferir
         }
 
-    A extração é feita por regras/regex simples (ver estoque/ocr_utils.py),
-    sem motor de OCR de imagem. Ver limitações no topo daquele arquivo.
+    - XML da NF-e: leitura exata.
+    - PDF do DANFE: leitura pela posição das palavras; se a tabela de produtos não for
+      reconhecida, cai para a leitura aproximada por regex.
+    - 409 se a nota já foi importada; 422 se o arquivo não puder ser lido.
 
-    Observação: esta view NÃO classifica os itens como insumo ou cultura —
-    essa decisão é feita pelo usuário na tela de revisão manual (RF11) e
-    enviada no campo "tipo" de cada item ao chamar /confirmar-lote-nf/.
+    Não classifica os itens como insumo ou cultura: o usuário decide na tela de revisão (RF11).
     """
     parser_classes = [MultiPartParser, FormParser]
 
@@ -104,12 +102,16 @@ class OcrNotaFiscalView(APIView):
             )
 
         try:
-            texto = extrair_texto_arquivo(arquivo)
-            dados = extrair_dados_nota(texto)
-        except NotaFiscalOcrError as exc:
+            nota = ler_nota(arquivo)
+        except NotaFiscalErro as exc:
             return Response({"error": str(exc)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
-        return Response(dados, status=status.HTTP_200_OK)
+        existente = NotaFiscalImportada.ja_importada(
+            nota['chaveAcesso'], nota['cnpjFornecedor'], nota['numero'], nota['serie'])
+        if existente:
+            return Response({"error": existente.mensagem_duplicada()}, status=status.HTTP_409_CONFLICT)
+
+        return Response(nota, status=status.HTTP_200_OK)
 
 
 class ConfirmarLoteNfView(APIView):
@@ -173,6 +175,12 @@ class ConfirmarLoteNfView(APIView):
         numero_nf = dados.get('numero')
         fornecedor_nf = dados.get('fornecedor')
         data_emissao = self._parse_data(dados.get('dataEmissao'))
+
+        identificacao = dict(chave=dados.get('chaveAcesso'), cnpj=dados.get('cnpjFornecedor'),
+                             numero=numero_nf, serie=dados.get('serie'))
+        existente = NotaFiscalImportada.ja_importada(**identificacao)
+        if existente:
+            return Response({"error": existente.mensagem_duplicada()}, status=status.HTTP_409_CONFLICT)
 
         funcionario = Funcionario.do_usuario(request.user)
         if not funcionario:
@@ -260,6 +268,17 @@ class ConfirmarLoteNfView(APIView):
                 "lote_criado": criou_lote,
             })
 
+        try:
+            # A chave é única no banco: duas confirmações simultâneas da mesma nota não passam
+            with transaction.atomic():
+                self._registrar_nota(dados, identificacao, data_emissao, funcionario)
+        except IntegrityError:
+            transaction.set_rollback(True)
+            return Response(
+                {"error": "Esta nota acabou de ser importada por outra pessoa. Nada foi lançado de novo."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         return Response(
             {
                 "mensagem": "Estoque atualizado com sucesso.",
@@ -305,6 +324,23 @@ class ConfirmarLoteNfView(APIView):
             "insumo_nome": insumo.nome,
             "insumo_quantidade_atual": insumo.quantidade_atual,
         }
+
+    @staticmethod
+    def _registrar_nota(dados, identificacao, data_emissao, funcionario):
+        chave = ''.join(c for c in str(identificacao['chave'] or '') if c.isdigit())
+        origem = dados.get('origem')
+        valor_total = dados.get('valorTotal')
+        NotaFiscalImportada.objects.create(
+            chave_acesso=chave if len(chave) == 44 else None,
+            numero=str(identificacao['numero'] or '').lstrip('0')[:20],
+            serie=(str(identificacao['serie'] or '').lstrip('0') or '0')[:5],
+            cnpj_fornecedor=''.join(c for c in str(identificacao['cnpj'] or '') if c.isdigit())[:14],
+            fornecedor=(dados.get('fornecedor') or '')[:150],
+            data_emissao=data_emissao,
+            valor_total=round(float(valor_total), 2) if valor_total not in (None, '') else None,
+            origem=origem if origem in NotaFiscalImportada.Origem.values else NotaFiscalImportada.Origem.MANUAL,
+            funcionario=funcionario,
+        )
 
     @staticmethod
     def _parse_data(valor):
