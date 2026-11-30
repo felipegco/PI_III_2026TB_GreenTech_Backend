@@ -308,7 +308,7 @@ class Command(BaseCommand):
 
     def _novo_lote(self, mesa, cultura, dias, area, status=AT):
         """Lote histórico com a mesma estimativa do LoteService (a demonstração não baixa insumos do passado:
-        o consumo de 90 dias dos insumos já representa plantios e manejos)."""
+        o consumo de 90 dias dos insumos já representa plantios e manejos confirmados)."""
         cultura, plantio, area = self.culturas[cultura], self._dia(dias), Decimal(str(area))
         estimativa = producao.estimar(cultura, area, plantio)
         lote = LotePlantio.objects.create(
@@ -317,10 +317,16 @@ class Command(BaseCommand):
             quantidade_plantas_estimada=estimativa.plantas, expectativa_producao=estimativa.expectativa,
             unidade_producao=estimativa.unidade, status=status,
         )
-        if status == AT:  # manejos até hoje já feitos; a rotina diária segue daqui em diante
-            for item in cultura.insumos_padrao.filter(fase='MANUTENCAO'):
-                ManejoExecucao.objects.bulk_create(ManejoExecucao(lote=lote, item_padrao=item, data=dia)
-                                                   for dia in producao.datas_de_manejo(lote, item, self.hoje))
+        if status == AT:
+            # Manejos antigos já confirmados pela equipe; os dos últimos 3 dias esperam o operador (sugestões)
+            quem = [self._funcionario('rafael.souza'), self._funcionario('bruna.lima')]
+            for item in cultura.insumos_padrao.filter(fase='MANUTENCAO').select_related('insumo'):
+                ManejoExecucao.objects.bulk_create(
+                    ManejoExecucao(lote=lote, item_padrao=item, data=dia, insumo=item.insumo,
+                                   quantidade=producao.dose_sugerida(lote, item), aplicado_em=dia,
+                                   funcionario=quem[i % 2])
+                    for i, dia in enumerate(producao.datas_de_manejo(lote, item, self.hoje))
+                    if dia < self.hoje - timedelta(days=3))
         return lote
 
     def _criar_unidades_venda(self):

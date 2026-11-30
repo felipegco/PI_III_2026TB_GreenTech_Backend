@@ -115,21 +115,13 @@ class PlantioTests(Base, TestCase):
 
 
 class RotinaDiariaTests(Base, TestCase):
-    def test_manejo_vencido_baixa_uma_vez_so(self):
-        lote = self.plantar('10', data=date.today() - timedelta(days=15))  # vencidos: dia 7 e dia 14
-        primeira = services.rotina_diaria()
-        segunda = services.rotina_diaria()
-        self.assertEqual((len(primeira['feitas']), len(segunda['feitas'])), (2, 0))
-        self.assertEqual(ManejoExecucao.objects.filter(lote=lote).count(), 2)
-        self.adubo.refresh_from_db()
-        self.assertEqual(self.adubo.quantidade_atual, Decimal('0.8'))  # 2 × 0,01 × 10
-
-    def test_sem_saldo_o_manejo_fica_pendente(self):
-        estoque.registrar_saida(self.adubo, 1, usuario=self.gestor, tipo=estoque.Tipo.SAIDA_PLANTIO)
-        self.plantar('10', data=date.today() - timedelta(days=8))
+    def test_rotina_so_sugere_e_nao_baixa_estoque(self):
+        lote = self.plantar('10', data=date.today() - timedelta(days=15))  # previstos: dia 7 e dia 14
         resultado = services.rotina_diaria()
-        self.assertEqual((len(resultado['feitas']), len(resultado['pendentes'])), (0, 1))
-        self.assertFalse(ManejoExecucao.objects.exists())
+        self.assertEqual((resultado['manejos_pendentes'], resultado['manejos_atrasados']), (2, 1))  # dia 7: 8 dias
+        self.assertFalse(ManejoExecucao.objects.filter(lote=lote).exists())
+        self.adubo.refresh_from_db()
+        self.assertEqual(self.adubo.quantidade_atual, Decimal('1'))
 
     def test_lote_na_data_prevista_fica_pronto(self):
         lote = self.plantar('5', data=date.today() - timedelta(days=45))
@@ -209,3 +201,73 @@ class RotasProducaoTests(Base, APITestCase):
         self.assertEqual(resumo['previsao_colheita']['7']['KG'], Decimal('13.5'))  # 15 kg × 90%
         capacidade = self.client.get('/api/estrutura/capacidade/').data[0]
         self.assertEqual((capacidade['percentual_ocupacao'], capacidade['mesas'][0]['area_livre']), (10, Decimal('15')))
+
+
+class AplicacaoManejoTests(Base, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.gestor)
+        self.lote = self.plantar('10', data=date.today() - timedelta(days=15))
+        self.item = CulturaInsumoPadrao.objects.get(insumo=self.adubo)
+        self.url = f'{URL_LOTES}{self.lote.pk}/'
+
+    def pendentes(self):
+        return self.client.get(f'{self.url}manejos/').data['pendentes']
+
+    def test_confirma_o_previsto_com_a_dose_real(self):
+        pendente = self.pendentes()[0]
+        self.assertEqual((pendente['quantidade_sugerida'], pendente['insumo']), (Decimal('0.100'), 'Adubo'))
+        resposta = self.client.post(f'{self.url}aplicar/', {
+            'insumo': self.adubo.pk, 'quantidade': '0.15', 'item_padrao': self.item.pk,
+            'data_prevista': pendente['data_prevista']})
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.adubo.refresh_from_db()
+        self.assertEqual(self.adubo.quantidade_atual, Decimal('0.85'))
+        self.assertEqual(len(self.pendentes()), 1)
+        movimento = MovimentacaoInsumo.objects.filter(insumo_id=self.adubo, origem_tipo='lote').get()
+        self.assertEqual(movimento.origem_id, self.lote.pk)
+        # O mesmo previsto não pode ser respondido duas vezes
+        repetido = self.client.post(f'{self.url}aplicar/', {
+            'insumo': self.adubo.pk, 'quantidade': '0.1', 'item_padrao': self.item.pk,
+            'data_prevista': pendente['data_prevista']})
+        self.assertEqual(repetido.status_code, 400)
+
+    def test_aplicacao_avulsa_de_mistura_baixa_os_componentes(self):
+        from insumo.models import InsumoComponente
+        calcio = Insumo.objects.create(nome='Nitrato de Cálcio', unidade='kg')
+        estoque.registrar_entrada(calcio, 5, usuario=self.gestor)
+        solucao = Insumo.objects.create(nome='Solução A', unidade='L', tipo=Insumo.TipoInsumo.MISTURA)
+        InsumoComponente.objects.create(mistura=solucao, componente=calcio, quantidade_por_unidade='0.001')
+        previa = self.client.post('/api/producao/previa-aplicacao/', {'insumo': solucao.pk, 'quantidade': '30'}).data
+        self.assertEqual([(b['insumo'], b['quantidade']) for b in previa['baixas']],
+                         [('Nitrato de Cálcio', Decimal('0.030'))])
+        self.assertTrue(previa['pode_aplicar'])
+        resposta = self.client.post(f'{self.url}aplicar/', {'insumo': solucao.pk, 'quantidade': '30',
+                                                           'observacao': 'Reforço depois do calor'})
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        calcio.refresh_from_db()
+        self.assertEqual(calcio.quantidade_atual, Decimal('4.97'))
+        self.assertEqual(len(self.pendentes()), 2)  # avulsa não responde a agenda
+        historico = self.client.get(f'{self.url}manejos/').data['historico']
+        self.assertEqual((historico[0]['insumo_nome'], historico[0]['item_padrao']), ('Solução A', None))
+
+    def test_sem_saldo_nada_e_gravado(self):
+        resposta = self.client.post(f'{self.url}aplicar/', {'insumo': self.adubo.pk, 'quantidade': '5'})
+        self.assertEqual(resposta.status_code, 400)
+        self.assertFalse(ManejoExecucao.objects.exists())
+
+    def test_pular_exige_motivo_e_tira_da_lista(self):
+        pendente = self.pendentes()[0]
+        dados = {'item_padrao': self.item.pk, 'data_prevista': pendente['data_prevista']}
+        self.assertEqual(self.client.post(f'{self.url}pular-manejo/', {**dados, 'motivo': ' '}).status_code, 400)
+        resposta = self.client.post(f'{self.url}pular-manejo/', {**dados, 'motivo': 'Choveu, solução diluída'})
+        self.assertEqual(resposta.status_code, 201)
+        self.assertEqual(len(self.pendentes()), 1)
+        self.adubo.refresh_from_db()
+        self.assertEqual(self.adubo.quantidade_atual, Decimal('1'))
+
+    def test_lote_e_resumo_mostram_os_pendentes(self):
+        lote = self.client.get(self.url).data
+        self.assertEqual((lote['manejos_pendentes'], lote['manejo_atrasado']), (2, True))
+        resumo = self.client.get('/api/producao/resumo/').data
+        self.assertEqual((resumo['manejos_pendentes'], resumo['manejos_atrasados']), (2, 1))

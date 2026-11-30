@@ -74,15 +74,37 @@ class PerdaProducao(models.Model):
 
 
 class ManejoExecucao(models.Model):
-    """Uma aplicação de manejo já baixada: garante que a rotina diária não baixe duas vezes."""
+    """Aplicação de manejo (adubação, defensivo) num lote, sempre lançada por alguém: o sistema só sugere.
+
+    Com `item_padrao` e `data`, responde a um manejo previsto pela ficha técnica (aplicado ou pulado).
+    Sem `item_padrao`, é uma aplicação avulsa (outro produto, fora da agenda). A baixa no estoque sai do
+    `insumo` aplicado; se for uma mistura, cada componente é baixado na proporção da receita.
+    """
+
+    class Status(models.TextChoices):
+        APLICADO = 'APLICADO', 'Aplicado'
+        PULADO = 'PULADO', 'Pulado'
+
     lote = models.ForeignKey(LotePlantio, on_delete=models.CASCADE, related_name='manejos')
-    item_padrao = models.ForeignKey('cultura.CulturaInsumoPadrao', on_delete=models.PROTECT, related_name='execucoes')
+    item_padrao = models.ForeignKey('cultura.CulturaInsumoPadrao', on_delete=models.PROTECT, related_name='execucoes',
+                                    null=True, blank=True)
+    # Previsto: o dia da agenda que esta aplicação atende. Avulsa: o dia em que foi aplicada.
     data = models.DateField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.APLICADO)
+    insumo = models.ForeignKey('insumo.Insumo', on_delete=models.PROTECT, related_name='aplicacoes',
+                               null=True, blank=True)
+    quantidade = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    aplicado_em = models.DateField(null=True, blank=True)
+    funcionario = models.ForeignKey('funcionarios.Funcionario', on_delete=models.SET_NULL, null=True, blank=True)
+    observacao = models.TextField(blank=True, default='')
     executado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = 'manejo_execucao'
-        constraints = [models.UniqueConstraint(fields=['lote', 'item_padrao', 'data'], name='manejo_unico_por_dia')]
+        ordering = ['-data', '-id']
+        constraints = [models.UniqueConstraint(fields=['lote', 'item_padrao', 'data'],
+                                               condition=models.Q(item_padrao__isnull=False),
+                                               name='manejo_unico_por_dia')]
 
 
 # Ocupando área da mesa (entra na conta de capacidade e nos limites dos alertas)

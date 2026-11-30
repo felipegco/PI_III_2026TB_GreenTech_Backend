@@ -253,33 +253,134 @@ def datas_de_manejo(lote: LotePlantio, item: CulturaInsumoPadrao, ate: date) -> 
         n += 1
 
 
-def executar_manejo(hoje: date | None = None, usuario=None) -> dict:
-    """Baixa os manejos vencidos dos lotes em cultivo. Idempotente: cada (lote, item, dia) uma vez só.
-    Sem saldo, a aplicação fica pendente e é tentada de novo na próxima execução."""
+# Manejo previsto sem resposta há mais que isso aparece como atrasado
+DIAS_TOLERANCIA_MANEJO = 2
+
+
+def dose_sugerida(lote: LotePlantio, item: CulturaInsumoPadrao) -> Decimal:
+    return (item.quantidade_por_m2 * lote.area_m2).quantize(TRES_CASAS)
+
+
+def manejos_pendentes(lotes, hoje: date | None = None) -> dict[int, list[dict]]:
+    """Agenda da ficha técnica que ainda não teve resposta (aplicado ou pulado), por lote.
+    O sistema só sugere: nada é baixado do estoque até o operador confirmar."""
     hoje = hoje or timezone.localdate()
-    feitas, pendentes = [], []
-    lotes = LotePlantio.objects.filter(status=Status.ATIVO).select_related('cultura_id')
+    lotes = [lote for lote in lotes if lote.status in STATUS_EM_CULTIVO]
+    respondidos = set(ManejoExecucao.objects.filter(lote__in=lotes, item_padrao__isnull=False)
+                      .values_list('lote_id', 'item_padrao_id', 'data'))
+    itens_por_cultura = {}
+    for item in (CulturaInsumoPadrao.objects.filter(cultura_id__in={lote.cultura_id_id for lote in lotes}, ativo=True,
+                                                    fase=CulturaInsumoPadrao.Fase.MANUTENCAO).select_related('insumo')):
+        itens_por_cultura.setdefault(item.cultura_id, []).append(item)
+    resultado = {}
     for lote in lotes:
-        itens = lote.cultura_id.insumos_padrao.filter(ativo=True, fase=CulturaInsumoPadrao.Fase.MANUTENCAO)
-        for item in itens.select_related('insumo'):
-            ja_feitas = set(ManejoExecucao.objects.filter(lote=lote, item_padrao=item).values_list('data', flat=True))
+        pendentes = []
+        for item in itens_por_cultura.get(lote.cultura_id_id, []):
             for dia in datas_de_manejo(lote, item, hoje):
-                if dia in ja_feitas:
+                if (lote.pk, item.pk, dia) in respondidos:
                     continue
-                quantidade = (item.quantidade_por_m2 * lote.area_m2).quantize(TRES_CASAS)
-                try:
-                    with transaction.atomic():
-                        ManejoExecucao.objects.create(lote=lote, item_padrao=item, data=dia)
-                        estoque.registrar_saida(
-                            item.insumo, quantidade, usuario=usuario, tipo=estoque.Tipo.SAIDA_MANUTENCAO,
-                            origem=estoque.Origem('lote', lote.pk), motivo=f'Manejo de {dia:%d/%m} do lote {lote.codigo}',
-                            # Atrasada (rotina não rodou no dia): fica registrada na data em que venceu
-                            momento=timezone.make_aware(datetime.combine(dia, HORA_DO_MANEJO)) if dia < hoje else None,
-                        )
-                    feitas.append({'lote': lote.codigo, 'insumo': item.insumo.nome, 'data': dia, 'quantidade': quantidade})
-                except RegraDeNegocio as erro:
-                    pendentes.append({'lote': lote.codigo, 'insumo': item.insumo.nome, 'data': dia, 'erro': erro.mensagem})
-    return {'feitas': feitas, 'pendentes': pendentes}
+                atraso = (hoje - dia).days
+                pendentes.append({
+                    'lote_id': lote.pk, 'codigo': lote.codigo, 'item_padrao': item.pk, 'data_prevista': dia,
+                    'insumo_id': item.insumo_id, 'insumo': item.insumo.nome, 'unidade': item.insumo.unidade,
+                    'mistura': item.insumo.eh_mistura, 'quantidade_sugerida': dose_sugerida(lote, item),
+                    'dias_atraso': atraso, 'atrasado': atraso > DIAS_TOLERANCIA_MANEJO,
+                })
+        resultado[lote.pk] = sorted(pendentes, key=lambda p: (p['data_prevista'], p['insumo']))
+    return resultado
+
+
+def proximos_manejos(lote: LotePlantio, hoje: date | None = None, dias=14) -> list[dict]:
+    """O que a ficha prevê para os próximos dias (para o operador se programar)."""
+    hoje = hoje or timezone.localdate()
+    limite = hoje + timedelta(days=dias)
+    proximos = []
+    itens = lote.cultura_id.insumos_padrao.filter(ativo=True, fase=CulturaInsumoPadrao.Fase.MANUTENCAO)
+    for item in itens.select_related('insumo'):
+        for dia in datas_de_manejo(lote, item, limite):
+            if dia > hoje:
+                proximos.append({'item_padrao': item.pk, 'data_prevista': dia, 'insumo': item.insumo.nome,
+                                 'unidade': item.insumo.unidade, 'quantidade_sugerida': dose_sugerida(lote, item)})
+    return sorted(proximos, key=lambda p: (p['data_prevista'], p['insumo']))
+
+
+def previa_aplicacao(insumo, quantidade) -> dict:
+    """Quanto sai de cada produto (a mistura se abre nos componentes) e se há saldo. Não grava nada."""
+    quantidade = estoque.decimal(quantidade, 'quantidade')
+    if quantidade <= 0:
+        raise RegraDeNegocio('Informe quanto foi aplicado.')
+    faltando = {f['insumo_id']: f['falta'] for f in estoque.faltantes([(insumo, quantidade)])}
+    return {
+        'insumo': insumo.nome, 'unidade': insumo.unidade, 'quantidade': quantidade, 'mistura': insumo.eh_mistura,
+        'baixas': [{'insumo_id': componente.pk, 'insumo': componente.nome, 'unidade': componente.unidade,
+                    'quantidade': parte, 'saldo': componente.quantidade_atual,
+                    'falta': faltando.get(componente.pk)} for componente, parte in estoque.expandir(insumo, quantidade)],
+        'pode_aplicar': not faltando,
+    }
+
+
+def _validar_previsto(lote, item_padrao, data_prevista, hoje):
+    if item_padrao.cultura_id != lote.cultura_id_id or item_padrao.fase != CulturaInsumoPadrao.Fase.MANUTENCAO:
+        raise RegraDeNegocio('Esse manejo não é da ficha técnica deste lote.')
+    if data_prevista not in datas_de_manejo(lote, item_padrao, hoje):
+        raise RegraDeNegocio(f'Não há manejo de {item_padrao.insumo} previsto para {data_prevista:%d/%m} neste lote.')
+    if ManejoExecucao.objects.filter(lote=lote, item_padrao=item_padrao, data=data_prevista).exists():
+        raise RegraDeNegocio(f'O manejo de {item_padrao.insumo} de {data_prevista:%d/%m} já foi respondido.')
+
+
+def _lote_em_cultivo(lote):
+    lote = LotePlantio.objects.select_for_update().select_related('cultura_id').get(pk=lote.pk)
+    if lote.status not in STATUS_EM_CULTIVO:
+        raise RegraDeNegocio(f'O lote {lote.codigo} já está encerrado ({lote.get_status_display()}).')
+    return lote
+
+
+@transaction.atomic
+def registrar_aplicacao(lote: LotePlantio, *, insumo, quantidade, usuario, item_padrao=None, data_prevista=None,
+                        aplicado_em: date | None = None, observacao='') -> ManejoExecucao:
+    """O operador conta o que aplicou: confirma um manejo previsto (pode mudar a dose ou o produto) ou lança uma
+    aplicação avulsa. A baixa sai do produto aplicado; numa mistura, de cada componente."""
+    hoje = timezone.localdate()
+    lote = _lote_em_cultivo(lote)
+    quantidade = estoque.decimal(quantidade, 'quantidade')
+    if quantidade <= 0:
+        raise RegraDeNegocio('Informe quanto foi aplicado.')
+    aplicado_em = aplicado_em or hoje
+    if aplicado_em < lote.data_plantio or aplicado_em > hoje:
+        raise RegraDeNegocio('A data da aplicação precisa estar entre o plantio e hoje.')
+    if item_padrao is not None:
+        if data_prevista is None:
+            raise RegraDeNegocio('Informe a data prevista do manejo que está sendo confirmado.')
+        _validar_previsto(lote, item_padrao, data_prevista, hoje)
+    manejo = ManejoExecucao.objects.create(
+        lote=lote, item_padrao=item_padrao, data=data_prevista if item_padrao else aplicado_em,
+        status=ManejoExecucao.Status.APLICADO, insumo=insumo, quantidade=quantidade, aplicado_em=aplicado_em,
+        funcionario=Funcionario.do_usuario(usuario) if usuario else None, observacao=observacao or '',
+    )
+    referencia = f' (manejo previsto de {data_prevista:%d/%m})' if item_padrao else ''
+    estoque.registrar_saida(
+        insumo, quantidade, usuario=usuario, tipo=estoque.Tipo.SAIDA_MANUTENCAO, origem=estoque.Origem('lote', lote.pk),
+        motivo=f'Aplicação no lote {lote.codigo}{referencia}' + (f': {observacao}' if observacao else ''),
+        momento=timezone.make_aware(datetime.combine(aplicado_em, HORA_DO_MANEJO)) if aplicado_em < hoje else None,
+    )
+    return manejo
+
+
+@transaction.atomic
+def pular_manejo(lote: LotePlantio, *, item_padrao, data_prevista, usuario, motivo) -> ManejoExecucao:
+    """Manejo previsto que não foi feito (chuva, planta já nutrida...): sai da lista, sem baixa, com o motivo."""
+    if not (motivo or '').strip():
+        raise RegraDeNegocio('Diga por que o manejo não foi feito.')
+    lote = _lote_em_cultivo(lote)
+    _validar_previsto(lote, item_padrao, data_prevista, timezone.localdate())
+    manejo = ManejoExecucao.objects.create(
+        lote=lote, item_padrao=item_padrao, data=data_prevista, status=ManejoExecucao.Status.PULADO,
+        funcionario=Funcionario.do_usuario(usuario) if usuario else None, observacao=motivo.strip(),
+    )
+    auditoria.registrar(auditoria.Tipo.ALTERACAO_CADASTRO, usuario, lote,
+                        f'Pulou o manejo de {item_padrao.insumo} de {data_prevista:%d/%m} no lote {lote.codigo}: {motivo}',
+                        detalhes={'acao': 'pulou_manejo', 'item_padrao': item_padrao.pk, 'data_prevista': data_prevista})
+    return manejo
 
 
 def marcar_prontos(hoje: date | None = None) -> list[str]:
@@ -299,6 +400,11 @@ def marcar_prontos(hoje: date | None = None) -> list[str]:
 
 
 def rotina_diaria(hoje: date | None = None) -> dict:
-    """Manejo antes do "pronto": a última aplicação vencida ainda é baixada no dia em que o lote fica pronto."""
-    manejo = executar_manejo(hoje)
-    return {**manejo, 'prontos': marcar_prontos(hoje)}
+    """Marca os lotes prontos para colher e conta os manejos que esperam o operador. Não baixa estoque:
+    adubação só sai do estoque quando alguém confirma que aplicou."""
+    hoje = hoje or timezone.localdate()
+    prontos = marcar_prontos(hoje)
+    pendentes = manejos_pendentes(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO), hoje)
+    lista = [p for por_lote in pendentes.values() for p in por_lote]
+    return {'prontos': prontos, 'manejos_pendentes': len(lista),
+            'manejos_atrasados': sum(1 for p in lista if p['atrasado'])}

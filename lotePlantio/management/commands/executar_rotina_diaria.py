@@ -4,14 +4,11 @@ from lotePlantio.services import rotina_diaria
 
 
 class Command(BaseCommand):
-    help = ('Rotina diária da produção (idempotente): baixa os manejos vencidos dos lotes em cultivo e marca '
-            'como "pronto para colher" os lotes que chegaram à data prevista.')
+    help = ('Rotina diária da produção (idempotente): marca como "pronto para colher" os lotes que chegaram à data '
+            'prevista e informa os manejos que esperam confirmação do operador (nada é baixado do estoque).')
 
     def handle(self, *args, **opts):
         resultado = rotina_diaria()
         self.stdout.write(self.style.SUCCESS(
-            f'{len(resultado["feitas"])} manejos baixados, {len(resultado["prontos"])} lotes prontos para colher.'))
-        for pendente in resultado['pendentes']:
-            self.stdout.write(self.style.WARNING(
-                f'Manejo pendente do lote {pendente["lote"]} ({pendente["insumo"]}, {pendente["data"]:%d/%m}): '
-                f'{pendente["erro"]}'))
+            f'{len(resultado["prontos"])} lotes prontos para colher; {resultado["manejos_pendentes"]} manejos '
+            f'esperando o operador ({resultado["manejos_atrasados"]} atrasados).'))

@@ -18,9 +18,10 @@ from GrennTech_backend.regras import RegraDeNegocio
 from insumo import services as estoque
 from insumo.models import MovimentacaoInsumo
 from . import previsao, services
-from .models import STATUS_EM_CULTIVO, LotePlantio, PerdaProducao
-from .serializers import (DisponibilidadeSerializer, LotePlantioSerializer, PerdaProducaoSerializer,
-                          PlantioSerializer, PrevisaoSafraSerializer, RegistrarPerdaSerializer)
+from .models import STATUS_EM_CULTIVO, LotePlantio, ManejoExecucao, PerdaProducao
+from .serializers import (AplicacaoSerializer, DisponibilidadeSerializer, LotePlantioSerializer,
+                          ManejoExecucaoSerializer, PerdaProducaoSerializer, PlantioSerializer, PrevisaoSafraSerializer,
+                          PreviaAplicacaoSerializer, PularManejoSerializer, RegistrarPerdaSerializer)
 
 Status = LotePlantio.StatusPlantio
 ORDENACOES = {'plantio': 'data_plantio', '-plantio': '-data_plantio', 'colheita': 'data_prevista_colheita',
@@ -37,6 +38,7 @@ def contexto_de_lotes(lotes):
     modelo = previsao.preditor()
     return {'previsoes': {lote.pk: previsao.previsao_do_lote(lote, modelo, hoje, colhidos.get(lote.pk))
                           for lote in em_cultivo},
+            'pendentes': services.manejos_pendentes(em_cultivo, hoje),
             'hoje': hoje}
 
 
@@ -122,6 +124,41 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
         return Response(self.get_serializer(lote, context=contexto_de_lotes([lote])).data)
 
     @action(detail=True)
+    def manejos(self, request, pk=None):
+        """Manejo do lote: o que a ficha sugere e ninguém respondeu, o que vem nos próximos 14 dias e o histórico."""
+        lote = self.get_object()
+        hoje = timezone.localdate()
+        em_cultivo = lote.status in STATUS_EM_CULTIVO
+        return Response({
+            'pendentes': services.manejos_pendentes([lote], hoje).get(lote.pk, []),
+            'proximos': services.proximos_manejos(lote, hoje) if em_cultivo else [],
+            'historico': ManejoExecucaoSerializer(
+                ManejoExecucao.objects.filter(lote=lote).select_related('insumo', 'item_padrao__insumo', 'funcionario'),
+                many=True).data,
+        })
+
+    @action(detail=True, methods=['post'])
+    def aplicar(self, request, pk=None):
+        """O operador registra o que aplicou (mistura ou produto individual); a baixa sai na hora."""
+        entrada = AplicacaoSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        manejo = services.registrar_aplicacao(
+            self.get_object(), insumo=d['insumo'], quantidade=d['quantidade'], usuario=request.user,
+            item_padrao=d.get('item_padrao'), data_prevista=d.get('data_prevista'), aplicado_em=d.get('aplicado_em'),
+            observacao=d['observacao'])
+        return Response(ManejoExecucaoSerializer(manejo).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='pular-manejo')
+    def pular_manejo(self, request, pk=None):
+        entrada = PularManejoSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        manejo = services.pular_manejo(self.get_object(), item_padrao=d['item_padrao'],
+                                       data_prevista=d['data_prevista'], usuario=request.user, motivo=d['motivo'])
+        return Response(ManejoExecucaoSerializer(manejo).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True)
     def historico(self, request, pk=None):
         """Linha do tempo do lote: plantio, baixas de insumo, alterações, perda e colheita."""
         lote = self.get_object()
@@ -179,6 +216,15 @@ class PerdaProducaoViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({'por_motivo': por_motivo, 'por_cultura': por_cultura, 'registros': perdas.count()})
 
 
+class PreviaAplicacaoView(APIView):
+    """POST /api/producao/previa-aplicacao/ {insumo, quantidade} — quanto sai de cada produto, sem gravar."""
+
+    def post(self, request):
+        entrada = PreviaAplicacaoSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        return Response(services.previa_aplicacao(entrada.validated_data['insumo'], entrada.validated_data['quantidade']))
+
+
 class PreviaPlantioView(APIView):
     """POST /api/producao/preview/ — plantas, produção esperada, data prevista e insumos, sem gravar."""
 
@@ -229,6 +275,7 @@ class ResumoProducaoView(APIView):
         ativos = list(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO))
         previsao_colheita = previsao.previsao_por_janela(hoje, self.JANELAS)
         prontos = [lote for lote in ativos if lote.status == Status.PRONTO]
+        manejos = [p for lista in services.manejos_pendentes(ativos, hoje).values() for p in lista]
         return Response({
             'area_total_m2': sum((e['area_total'] for e in estufas), start=0),
             'area_ocupada_m2': sum((e['area_ocupada'] for e in estufas), start=0),
@@ -238,6 +285,8 @@ class ResumoProducaoView(APIView):
             'atrasados': sum(1 for lote in prontos
                              if (hoje - lote.data_prevista_colheita).days > DIAS_DE_TOLERANCIA),
             'previsao_colheita': previsao_colheita,
+            'manejos_pendentes': len(manejos),
+            'manejos_atrasados': sum(1 for p in manejos if p['atrasado']),
         })
 
 
