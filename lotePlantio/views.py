@@ -42,6 +42,19 @@ def contexto_de_lotes(lotes):
             'hoje': hoje}
 
 
+def filtro_de_status(status_pedidos, hoje):
+    """AT e PR não são gravados separados: PR é o lote em cultivo que já chegou à data prevista."""
+    condicao = Q(pk__in=[])
+    for codigo in status_pedidos:
+        if codigo == Status.ATIVO:
+            condicao |= Q(status=Status.ATIVO, data_prevista_colheita__gt=hoje)
+        elif codigo == Status.PRONTO:
+            condicao |= Q(status=Status.ATIVO, data_prevista_colheita__lte=hoje)
+        else:
+            condicao |= Q(status=codigo)
+    return condicao
+
+
 class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
                          viewsets.ReadOnlyModelViewSet):
     """
@@ -56,7 +69,7 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
         p = self.request.query_params
         queryset = LotePlantio.objects.select_related('cultura_id', 'mesa_id__estufa').prefetch_related('ordens_colheita')
         if p.get('status'):
-            queryset = queryset.filter(status__in=p['status'].split(','))
+            queryset = queryset.filter(filtro_de_status(p['status'].split(','), timezone.localdate()))
         for parametro, campo in (('cultura', 'cultura_id'), ('mesa', 'mesa_id'), ('estufa', 'mesa_id__estufa')):
             if p.get(parametro):
                 queryset = queryset.filter(**{campo: p[parametro]})
@@ -119,7 +132,7 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
         d = entrada.validated_data
         services.registrar_perda(self.get_object(), motivo=d['motivo'], descricao=d['descricao'], usuario=request.user,
                                  quantidade=d.get('quantidade'), unidade=d.get('unidade'), total=d['total'],
-                                 data=d.get('data'))
+                                 data=d.get('data'), confirmar_encerramento=d['confirmar_encerramento'])
         lote = self.get_queryset().get(pk=pk)
         return Response(self.get_serializer(lote, context=contexto_de_lotes([lote])).data)
 
@@ -274,7 +287,7 @@ class ResumoProducaoView(APIView):
         estufas = capacidade_por_estufa()
         ativos = list(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO))
         previsao_colheita = previsao.previsao_por_janela(hoje, self.JANELAS)
-        prontos = [lote for lote in ativos if lote.status == Status.PRONTO]
+        prontos = [lote for lote in ativos if lote.data_prevista_colheita <= hoje]
         manejos = [p for lista in services.manejos_pendentes(ativos, hoje).values() for p in lista]
         return Response({
             'area_total_m2': sum((e['area_total'] for e in estufas), start=0),

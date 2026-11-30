@@ -102,7 +102,11 @@ def gerar_alertas(leitura):
     """
     faixa, usou_padrao = faixa_da_mesa(leitura.mesa_id)
     alertas = []
-    for anomalia in avaliar_leitura(leitura, faixa):
+    anomalias = avaliar_leitura(leitura, faixa)
+    # Parâmetro que voltou à faixa: o alerta não se resolve sozinho, só avisa que normalizou (a equipe confirma)
+    (Alerta.objects.filter(mesa_id=leitura.mesa_id, status=Alerta.Status.ATIVO, normalizado_em__isnull=True)
+     .exclude(parametro__in=[a['parametro'] for a in anomalias]).update(normalizado_em=leitura.data_registro))
+    for anomalia in anomalias:
         aberto = Alerta.objects.filter(
             mesa_id=leitura.mesa_id, parametro=anomalia['parametro'], status=Alerta.Status.ATIVO,
         ).first()
@@ -112,6 +116,7 @@ def gerar_alertas(leitura):
             aberto.leitura = leitura
             aberto.limite_padrao = usou_padrao
             aberto.atualizado_em = leitura.data_registro
+            aberto.normalizado_em = None  # saiu da faixa de novo
             aberto.save()
             alertas.append(aberto)
         else:

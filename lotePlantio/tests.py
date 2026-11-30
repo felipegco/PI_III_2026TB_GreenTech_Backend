@@ -114,20 +114,20 @@ class PlantioTests(Base, TestCase):
         self.assertEqual(MovimentacaoInsumo.objects.filter(tipo_movimentacao='SAIDA_PLANTIO').count(), 0)
 
 
-class RotinaDiariaTests(Base, TestCase):
-    def test_rotina_so_sugere_e_nao_baixa_estoque(self):
-        lote = self.plantar('10', data=date.today() - timedelta(days=15))  # previstos: dia 7 e dia 14
-        resultado = services.rotina_diaria()
-        self.assertEqual((resultado['manejos_pendentes'], resultado['manejos_atrasados']), (2, 1))  # dia 7: 8 dias
-        self.assertFalse(ManejoExecucao.objects.filter(lote=lote).exists())
-        self.adubo.refresh_from_db()
-        self.assertEqual(self.adubo.quantidade_atual, Decimal('1'))
-
-    def test_lote_na_data_prevista_fica_pronto(self):
-        lote = self.plantar('5', data=date.today() - timedelta(days=45))
-        self.assertEqual(services.rotina_diaria()['prontos'], [lote.codigo])
-        lote.refresh_from_db()
-        self.assertEqual(lote.status, Status.PRONTO)
+class ProntoCalculadoTests(Base, APITestCase):
+    def test_pronto_vem_da_data_sem_gravar_nem_abrir_ordem(self):
+        from colheita.models import OrdemColheita
+        self.client.force_authenticate(self.gestor)
+        pronto = self.plantar('5', data=date.today() - timedelta(days=45))  # data prevista: hoje
+        crescendo = self.plantar('5', data=date.today() - timedelta(days=10))
+        self.assertEqual(self.client.get(f'{URL_LOTES}{pronto.pk}/').data['status'], Status.PRONTO)
+        pronto.refresh_from_db()
+        self.assertEqual(pronto.status, Status.ATIVO)  # nada gravado
+        self.assertFalse(OrdemColheita.objects.exists())
+        self.assertEqual([l['id'] for l in self.client.get(URL_LOTES, {'status': 'PR'}).data], [pronto.pk])
+        self.assertEqual([l['id'] for l in self.client.get(URL_LOTES, {'status': 'AT'}).data], [crescendo.pk])
+        self.assertEqual(len(self.client.get(URL_LOTES, {'status': 'AT,PR'}).data), 2)
+        self.assertEqual(self.client.get('/api/producao/resumo/').data['prontos_para_colher'], 1)
 
 
 class RotasProducaoTests(Base, APITestCase):
@@ -271,3 +271,18 @@ class AplicacaoManejoTests(Base, APITestCase):
         self.assertEqual((lote['manejos_pendentes'], lote['manejo_atrasado']), (2, True))
         resumo = self.client.get('/api/producao/resumo/').data
         self.assertEqual((resumo['manejos_pendentes'], resumo['manejos_atrasados']), (2, 1))
+
+
+class PerdaQueEncerraTests(Base, APITestCase):
+    def test_parcial_que_zera_o_esperado_pede_confirmacao(self):
+        self.client.force_authenticate(self.gestor)
+        lote = self.plantar('10')  # 30 kg esperados
+        url = f'{URL_LOTES}{lote.pk}/registrar_perda/'
+        dados = {'motivo': 'PRAGA', 'quantidade': '30', 'unidade': 'KG'}
+        resposta = self.client.post(url, dados)
+        self.assertEqual(resposta.status_code, 409)
+        self.assertIn('Confirme o encerramento', resposta.data['error'])
+        lote.refresh_from_db()
+        self.assertEqual((lote.status, lote.perda_acumulada), (Status.ATIVO, 0))
+        resposta = self.client.post(url, {**dados, 'confirmar_encerramento': True})
+        self.assertEqual((resposta.status_code, resposta.data['status']), (200, Status.PERDIDO))

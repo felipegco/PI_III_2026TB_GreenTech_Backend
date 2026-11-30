@@ -22,6 +22,7 @@ class AlertaSerializer(serializers.ModelSerializer):
     dataHora = serializers.DateTimeField(source='data_hora', read_only=True)
     atualizadoEm = serializers.DateTimeField(source='atualizado_em', read_only=True)
     resolvidoEm = serializers.DateTimeField(source='resolvido_em', read_only=True)
+    normalizadoEm = serializers.DateTimeField(source='normalizado_em', read_only=True)
     resolvidoPor = serializers.CharField(source='resolvido_por.username', read_only=True, default=None)
 
     class Meta:
@@ -29,7 +30,7 @@ class AlertaSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'mesaId', 'mesaIdentificacao', 'parametro', 'parametroNome', 'gravidade', 'valor',
             'valorLido', 'faixaEsperada', 'mensagem', 'acaoSugerida', 'isPadrao', 'simulado', 'status',
-            'dataHora', 'atualizadoEm', 'resolvidoEm', 'resolvidoPor',
+            'dataHora', 'atualizadoEm', 'normalizadoEm', 'resolvidoEm', 'resolvidoPor',
         ]
 
     def get_valorLido(self, obj):

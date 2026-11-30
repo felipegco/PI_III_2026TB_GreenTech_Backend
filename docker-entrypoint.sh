@@ -15,8 +15,4 @@ fi
 echo "→ Aplicando migrações..."
 python manage.py migrate --noinput
 
-# Idempotente: baixa os manejos vencidos e marca lotes prontos. Falha aqui não impede o servidor de subir.
-echo "→ Rotina diária da produção..."
-python manage.py executar_rotina_diaria || echo "  (rotina diária falhou; rode manage.py executar_rotina_diaria)"
-
 exec python manage.py runserver 0.0.0.0:8000

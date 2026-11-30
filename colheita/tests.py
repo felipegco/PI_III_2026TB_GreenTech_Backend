@@ -61,9 +61,10 @@ class OrdemColheitaTests(Base, TestCase):
         self.assertEqual(self.ordem(), self.ordem())
         self.assertEqual(OrdemColheita.objects.count(), 1)
 
-    def test_lote_pronto_ganha_ordem_sozinho(self):
+    def test_ordem_so_abre_quando_alguem_colhe(self):
         LotePlantio.objects.filter(pk=self.lote.pk).update(data_prevista_colheita=date.today())
-        producao.marcar_prontos()
+        self.assertFalse(OrdemColheita.objects.exists())  # chegar à data não abre nada sozinho
+        services.registrar_colheita(self.ordem(), usuario=self.usuario, quantidade_colhida='1')
         self.assertEqual(OrdemColheita.objects.get().lote, self.lote)
 
     def test_encerrar_sem_colheita_e_cancelar_com_colheita_sao_recusados(self):
@@ -141,7 +142,11 @@ class PerdaNoCultivoTests(Base, TestCase):
     def test_perdas_que_somam_tudo_encerram_o_lote_e_cancelam_a_ordem(self):
         ordem = self.ordem()
         producao.registrar_perda(self.lote, quantidade='50', unidade='KG', motivo='CLIMA', usuario=self.usuario)
-        producao.registrar_perda(self.lote, quantidade='30', unidade='KG', motivo='CLIMA', usuario=self.usuario)
+        # A segunda zera o esperado: só encerra o lote com a confirmação de quem registra
+        with self.assertRaisesMessage(RegraDeNegocio, 'Confirme o encerramento'):
+            producao.registrar_perda(self.lote, quantidade='30', unidade='KG', motivo='CLIMA', usuario=self.usuario)
+        producao.registrar_perda(self.lote, quantidade='30', unidade='KG', motivo='CLIMA', usuario=self.usuario,
+                                 confirmar_encerramento=True)
         self.lote.refresh_from_db()
         self.assertEqual((self.lote.status, self.lote.perda_acumulada), (Status.PERDIDO, Decimal('70')))
         ordem.refresh_from_db()

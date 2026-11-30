@@ -90,6 +90,19 @@ class RegrasDeAlertaTests(BaseAlertaTests):
         self.assertEqual(Alerta.objects.count(), 2)
 
 
+class AlertaNormalizadoTests(BaseAlertaTests):
+    def test_leitura_normal_avisa_mas_nao_resolve_sozinha(self):
+        alerta = gerar_alertas(self.leitura(minutos_atras=20, temperatura=29))[0]
+        normal = self.leitura(minutos_atras=10)
+        gerar_alertas(normal)
+        alerta.refresh_from_db()
+        self.assertEqual((alerta.status, alerta.normalizado_em), (Alerta.Status.ATIVO, normal.data_registro))
+        # Saiu da faixa de novo: o aviso some e o alerta segue aberto
+        gerar_alertas(self.leitura(temperatura=30))
+        alerta.refresh_from_db()
+        self.assertIsNone(alerta.normalizado_em)
+
+
 @override_settings(IOT_API_KEY='chave-teste')
 class GeracaoNaIngestaoTests(BaseAlertaTests):
 

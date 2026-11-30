@@ -8,12 +8,13 @@ class LotePlantio(models.Model):
     """Lote de produção (na tela: "Produção"): uma área de uma mesa plantada com uma cultura.
 
     Plantas, produção esperada e data prevista vêm do LoteService (lotePlantio/services.py) a partir da
-    ficha técnica; o status muda só por ação: rotina diária (pronto), colheita ou perda.
+    ficha técnica. O status gravado muda só por ação de alguém (colheita ou perda). "Pronto para colher" não é
+    gravado: é o lote em cultivo que chegou à data prevista, calculado na hora (ver status_atual).
     """
 
     class StatusPlantio(models.TextChoices):
         ATIVO = 'AT', 'Em cultivo'
-        PRONTO = 'PR', 'Pronto para colher'
+        PRONTO = 'PR', 'Pronto para colher'  # só calculado (status_atual); nunca gravado
         COLHIDO = 'CO', 'Colhido'
         PERDIDO = 'PE', 'Perdido'
 
@@ -110,3 +111,10 @@ class ManejoExecucao(models.Model):
 # Ocupando área da mesa (entra na conta de capacidade e nos limites dos alertas)
 STATUS_EM_CULTIVO = [LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio.PRONTO]
 STATUS_ENCERRADOS = [LotePlantio.StatusPlantio.COLHIDO, LotePlantio.StatusPlantio.PERDIDO]
+
+
+def status_atual(lote, hoje):
+    """Status para a tela: em cultivo que chegou à data prevista aparece como "pronto para colher"."""
+    if lote.status == LotePlantio.StatusPlantio.ATIVO and lote.data_prevista_colheita <= hoje:
+        return LotePlantio.StatusPlantio.PRONTO
+    return lote.status

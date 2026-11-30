@@ -8,7 +8,7 @@ from cultura.models import Cultura, UnidadeVenda
 from mesa.models import Mesa
 from insumo.models import Insumo
 from cultura.models import CulturaInsumoPadrao
-from .models import LotePlantio, ManejoExecucao, PerdaProducao
+from .models import LotePlantio, ManejoExecucao, PerdaProducao, status_atual
 
 
 class LotePlantioSerializer(serializers.ModelSerializer):
@@ -18,7 +18,8 @@ class LotePlantioSerializer(serializers.ModelSerializer):
     mesa = serializers.CharField(source='mesa_id.identificacao', read_only=True)
     estufa_id = serializers.IntegerField(source='mesa_id.estufa_id', read_only=True)
     estufa_nome = serializers.CharField(source='mesa_id.estufa.nome_setor', read_only=True, default=None)
-    status_nome = serializers.CharField(source='get_status_display', read_only=True)
+    status = serializers.SerializerMethodField()
+    status_nome = serializers.SerializerMethodField()
     ciclo_dias = serializers.IntegerField(source='cultura_id.tempo_medio_colheita', read_only=True)
     dias_restantes = serializers.SerializerMethodField()
     percentual_ciclo = serializers.SerializerMethodField()
@@ -39,6 +40,12 @@ class LotePlantioSerializer(serializers.ModelSerializer):
 
     def _hoje(self):
         return self.context.get('hoje') or timezone.localdate()
+
+    def get_status(self, lote):
+        return status_atual(lote, self._hoje())
+
+    def get_status_nome(self, lote):
+        return LotePlantio.StatusPlantio(self.get_status(lote)).label
 
     def get_dias_restantes(self, lote):
         return (lote.data_prevista_colheita - self._hoje()).days
@@ -99,6 +106,8 @@ class RegistrarPerdaSerializer(serializers.Serializer):
     descricao = serializers.CharField(required=False, allow_blank=True, default='', max_length=500)
     quantidade = serializers.DecimalField(max_digits=12, decimal_places=3, required=False)
     unidade = serializers.ChoiceField(choices=PerdaProducao.Unidade.choices, required=False)
+    # Parcial que zera o esperado encerra o lote: a pessoa precisa confirmar
+    confirmar_encerramento = serializers.BooleanField(required=False, default=False)
     total = serializers.BooleanField(default=False)
     data = serializers.DateField(required=False)
 

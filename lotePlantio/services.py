@@ -196,9 +196,10 @@ def converter_perda(lote: LotePlantio, quantidade: Decimal, unidade: str) -> Dec
 
 @transaction.atomic
 def registrar_perda(lote: LotePlantio, *, motivo: str, usuario, quantidade=None, unidade=None, total=False,
-                    descricao='', data=None) -> PerdaProducao:
+                    descricao='', data=None, confirmar_encerramento=False) -> PerdaProducao:
     """Perda durante o cultivo. Parcial: abate da produção esperada e o lote segue em cultivo.
-    Total (ou quando as perdas somam todo o esperado): o lote vira perdido e a ordem aberta é cancelada."""
+    Total: o lote vira perdido e a ordem aberta é cancelada. Uma parcial que zera o esperado também encerra o
+    lote, mas só com `confirmar_encerramento` (o sistema não encerra um lote sem a pessoa saber)."""
     lote = LotePlantio.objects.select_for_update().get(pk=lote.pk)
     if lote.status not in STATUS_EM_CULTIVO:
         raise RegraDeNegocio(f'O lote {lote.codigo} já está encerrado ({lote.get_status_display()}).')
@@ -216,6 +217,10 @@ def registrar_perda(lote: LotePlantio, *, motivo: str, usuario, quantidade=None,
         if quantidade <= 0:
             raise RegraDeNegocio('A quantidade perdida deve ser maior que zero.')
         base = min(converter_perda(lote, quantidade, unidade), restante)
+        if base >= restante and not confirmar_encerramento:
+            raise RegraDeNegocio(
+                f'Essa perda zera a produção que ainda era esperada no lote {lote.codigo} e o encerra como perdido. '
+                'Confirme o encerramento para registrar.', 409)
 
     perda = PerdaProducao.objects.create(
         lote=lote, quantidade=quantidade, unidade=unidade, quantidade_base=base, motivo=motivo,
@@ -381,30 +386,3 @@ def pular_manejo(lote: LotePlantio, *, item_padrao, data_prevista, usuario, moti
                         f'Pulou o manejo de {item_padrao.insumo} de {data_prevista:%d/%m} no lote {lote.codigo}: {motivo}',
                         detalhes={'acao': 'pulou_manejo', 'item_padrao': item_padrao.pk, 'data_prevista': data_prevista})
     return manejo
-
-
-def marcar_prontos(hoje: date | None = None) -> list[str]:
-    """Lotes em cultivo que chegaram à data prevista viram "pronto para colher"."""
-    hoje = hoje or timezone.localdate()
-    from colheita.services import abrir_ordem  # colheita importa este módulo
-
-    prontos = list(LotePlantio.objects.filter(status=Status.ATIVO, data_prevista_colheita__lte=hoje))
-    for lote in prontos:
-        LotePlantio.objects.filter(pk=lote.pk).update(status=Status.PRONTO)
-        abrir_ordem(lote, usuario=None)
-        auditoria.registrar(auditoria.Tipo.ALTERACAO_CADASTRO, None, lote,
-                            f'Lote {lote.codigo} chegou à data prevista e está pronto para colher',
-                            antes={'status': Status.ATIVO}, depois={'status': Status.PRONTO},
-                            detalhes={'acao': 'rotina_diaria'})
-    return [lote.codigo for lote in prontos]
-
-
-def rotina_diaria(hoje: date | None = None) -> dict:
-    """Marca os lotes prontos para colher e conta os manejos que esperam o operador. Não baixa estoque:
-    adubação só sai do estoque quando alguém confirma que aplicou."""
-    hoje = hoje or timezone.localdate()
-    prontos = marcar_prontos(hoje)
-    pendentes = manejos_pendentes(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO), hoje)
-    lista = [p for por_lote in pendentes.values() for p in por_lote]
-    return {'prontos': prontos, 'manejos_pendentes': len(lista),
-            'manejos_atrasados': sum(1 for p in lista if p['atrasado'])}

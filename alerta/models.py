@@ -35,6 +35,8 @@ class Alerta(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ATIVO)
     data_hora = models.DateTimeField(default=timezone.now)
     atualizado_em = models.DateTimeField(default=timezone.now)
+    # A leitura voltou para a faixa: o alerta continua ativo até alguém resolver, mas a tela avisa
+    normalizado_em = models.DateTimeField(blank=True, null=True)
     resolvido_em = models.DateTimeField(blank=True, null=True)
     resolvido_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, blank=True, null=True, related_name='alertas_resolvidos',

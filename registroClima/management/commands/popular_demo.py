@@ -422,7 +422,6 @@ class Command(BaseCommand):
         # Morango é colhido várias vezes: ordem aberta com duas colheitas parciais
         for quantidade, dias in COLHEITAS_PARCIAIS_MORANGO:
             self._colher(lotes[('B2', 'Morango')], quantidade, 'bruna.lima', dias, encerrar=False)
-        producao.marcar_prontos(self.hoje)
         self._vender()
 
     def _vender(self):
@@ -554,13 +553,15 @@ class Command(BaseCommand):
                 total_leituras += 1
                 abertos = {a.parametro for a in gerar_alertas(leitura)}
 
-                # Problema que sumiu na leitura nova: a equipe marca o alerta como resolvido
-                for alerta in Alerta.objects.filter(mesa_id=mesa, status=Alerta.Status.ATIVO).exclude(
-                        parametro__in=abertos):
-                    alerta.status = Alerta.Status.RESOLVIDO
-                    alerta.resolvido_em = min(momento + timedelta(minutes=self.rng.randint(5, 40)), self.agora)
-                    alerta.resolvido_por = self.rng.choice(resolvedores)
-                    alerta.save()
+                # Problema que sumiu na leitura nova: a equipe confere e resolve (os das últimas 2 h ainda não,
+                # para a tela mostrar o aviso de "voltou ao normal")
+                if momento <= self.agora - timedelta(hours=2):
+                    for alerta in Alerta.objects.filter(mesa_id=mesa, status=Alerta.Status.ATIVO).exclude(
+                            parametro__in=abertos):
+                        alerta.status = Alerta.Status.RESOLVIDO
+                        alerta.resolvido_em = min(momento + timedelta(minutes=self.rng.randint(5, 40)), self.agora)
+                        alerta.resolvido_por = self.rng.choice(resolvedores)
+                        alerta.save()
 
                 if solo is None:
                     continue
