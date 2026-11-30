@@ -250,6 +250,10 @@ class AplicacaoManejoTests(Base, APITestCase):
         self.assertEqual(len(self.pendentes()), 2)  # avulsa não responde a agenda
         historico = self.client.get(f'{self.url}manejos/').data['historico']
         self.assertEqual((historico[0]['insumo_nome'], historico[0]['item_padrao']), ('Solução A', None))
+        # Na linha do tempo a aplicação aparece uma vez (não uma linha por componente da mistura)
+        tipos = [e['tipo'] for e in self.client.get(f'{self.url}historico/').data]
+        self.assertEqual(tipos.count('MANEJO'), 1)
+        self.assertNotIn('SAIDA_MANUTENCAO', tipos)
 
     def test_sem_saldo_nada_e_gravado(self):
         resposta = self.client.post(f'{self.url}aplicar/', {'insumo': self.adubo.pk, 'quantidade': '5'})

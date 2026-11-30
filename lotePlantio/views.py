@@ -173,23 +173,42 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @action(detail=True)
     def historico(self, request, pk=None):
-        """Linha do tempo do lote: plantio, baixas de insumo, alterações, perda e colheita."""
+        """Linha do tempo do lote: plantio (com as baixas dele), manejos aplicados ou pulados, alterações,
+        perdas e colheitas. A baixa do manejo aparece uma vez, como aplicação, e não por componente da mistura."""
         lote = self.get_object()
+        unidade = lote.get_unidade_producao_display().lower()
+        ao_meio_dia = lambda dia: timezone.make_aware(datetime.combine(dia, time(12)))  # noqa: E731
+        logs = list(LogAuditoria.objects.filter(entidade_tipo='loteplantio', entidade_id=lote.pk).select_related('usuario'))
         eventos = [{'data_hora': log.data_hora, 'tipo': log.tipo, 'tipo_nome': log.get_tipo_display(),
                     'descricao': log.descricao, 'usuario': log.usuario.get_username() if log.usuario else 'Sistema'}
-                   for log in LogAuditoria.objects.filter(entidade_tipo='loteplantio', entidade_id=lote.pk)
-                   .select_related('usuario')]
-        movimentos = MovimentacaoInsumo.objects.filter(origem_tipo='lote', origem_id=lote.pk).select_related('insumo_id')
+                   for log in logs if not log.descricao.startswith('Pulou o manejo')]  # o pulo vem dos manejos
+        if not any(log.tipo == LogAuditoria.Tipo.PLANTIO for log in logs):
+            eventos.append({'data_hora': ao_meio_dia(lote.data_plantio), 'tipo': 'PLANTIO', 'tipo_nome': 'Plantio',
+                            'descricao': f'{estoque.formatar(lote.area_m2)} m² de {lote.cultura_id} na mesa '
+                                         f'{lote.mesa_id.identificacao}', 'usuario': 'Sistema'})
+        # Só as baixas do plantio e os estornos: as do manejo entram pelo registro da aplicação
+        movimentos = (MovimentacaoInsumo.objects.filter(origem_tipo='lote', origem_id=lote.pk)
+                      .exclude(tipo_movimentacao=estoque.Tipo.SAIDA_MANUTENCAO).select_related('insumo_id', 'funcionario_id'))
         eventos += [{'data_hora': m.data_movimentacao, 'tipo': m.tipo_movimentacao,
                      'tipo_nome': m.get_tipo_movimentacao_display(),
                      'descricao': f'{estoque.formatar(-m.quantidade, m.insumo_id.unidade)} de {m.insumo_id.nome}',
                      'usuario': m.funcionario_id.nome_completo if m.funcionario_id else 'Sistema'}
                     for m in movimentos]
+        for manejo in ManejoExecucao.objects.filter(lote=lote).select_related('insumo', 'item_padrao__insumo', 'funcionario'):
+            quem = manejo.funcionario.nome_completo if manejo.funcionario else 'Sistema'
+            if manejo.status == ManejoExecucao.Status.PULADO:
+                eventos.append({'data_hora': ao_meio_dia(manejo.data), 'tipo': 'MANEJO_PULADO', 'tipo_nome': 'Manejo pulado',
+                                'descricao': f'{manejo.item_padrao.insumo.nome}: {manejo.observacao}', 'usuario': quem})
+            else:
+                avulsa = '' if manejo.item_padrao_id else ' (fora da agenda)'
+                eventos.append({'data_hora': ao_meio_dia(manejo.aplicado_em or manejo.data), 'tipo': 'MANEJO',
+                                'tipo_nome': f'Manejo{avulsa}',
+                                'descricao': f'{estoque.formatar(manejo.quantidade, manejo.insumo.unidade)} de '
+                                             f'{manejo.insumo.nome}' + (f' · {manejo.observacao}' if manejo.observacao else ''),
+                                'usuario': quem})
         colheitas = Colheita.objects.filter(lote_id=lote).select_related('funcionario_id')
-        eventos += [{'data_hora': timezone.make_aware(datetime.combine(c.data_colheita, time(12))),
-                     'tipo': 'COLHEITA', 'tipo_nome': 'Colheita',
-                     'descricao': f'Colhido {estoque.formatar(c.quantidade_colhida)} '
-                                  f'({lote.get_unidade_producao_display().lower()})',
+        eventos += [{'data_hora': ao_meio_dia(c.data_colheita), 'tipo': 'COLHEITA', 'tipo_nome': 'Colheita',
+                     'descricao': f'Colhido {estoque.formatar(c.quantidade_colhida)} ({unidade})',
                      'usuario': c.funcionario_id.nome_completo if c.funcionario_id else 'Sistema'}
                     for c in colheitas]
         return Response(sorted(eventos, key=lambda e: e['data_hora'], reverse=True))
