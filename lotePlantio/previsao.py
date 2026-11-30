@@ -143,6 +143,19 @@ def _media_da_cultura(amostras):
     return sum(a.aproveitamento for a in recentes) / len(recentes)
 
 
+def aproveitamento_por_cultura() -> dict[int, dict]:
+    """Quanto cada cultura entrega do que a ficha promete (colhido ÷ esperado), nas últimas colheitas
+    encerradas: a mesma média que a previsão usa quando ainda não há floresta. Compara culturas de peso e
+    unidade diferentes na mesma régua."""
+    por_cultura = defaultdict(list)
+    for amostra in historico():
+        por_cultura[amostra.cultura_id].append(amostra)
+    return {cultura_id: {'aproveitamento': round(_media_da_cultura(amostras), 4),
+                         'colheitas': min(len(amostras), LOTES_NA_MEDIA),
+                         'total_colheitas': len(amostras)}
+            for cultura_id, amostras in por_cultura.items()}
+
+
 class Preditor:
     def __init__(self, amostras: list[Amostra]):
         self.amostras = amostras

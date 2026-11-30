@@ -184,3 +184,23 @@ class RotaCulturaTests(APITestCase):
         manejo.refresh_from_db()
         self.assertFalse(manejo.ativo)
 
+
+    def test_aproveitamento_real_por_cultura(self):
+        from datetime import date, timedelta
+
+        from estufa.models import Estufa
+        from lotePlantio.fabricas import colheita_encerrada
+        from mesa.models import Mesa
+        alface, tomate = cultura(), cultura('Tomate')
+        mesa = Mesa.objects.create(estufa=Estufa.objects.create(nome_setor='E', tipo_cultivo='x', area_m2=10),
+                                   identificacao='M', area_m2=10)
+        plantio = date.today() - timedelta(days=80)
+        for colhido in ('27', '28.5'):  # esperado 30: 90% e 95%
+            colheita_encerrada(alface, mesa, plantio, colhido, area_m2='10')
+        resposta = self.client.get(f'{URL}aproveitamento/')
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(len(resposta.data), 1)  # tomate ainda sem colheita
+        linha = resposta.data[0]
+        self.assertEqual((linha['cultura_nome'], linha['colheitas'], linha['aproveitamento']), ('Alface', 2, 0.925))
+        self.assertEqual(linha['esperado_pela_ficha'], 0.9)
+        self.assertNotEqual(tomate.pk, linha['cultura_id'])

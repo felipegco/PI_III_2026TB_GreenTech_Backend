@@ -46,6 +46,18 @@ class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
             queryset = queryset.filter(umidade_maxima__gte=umidade)
         return queryset.order_by(ORDENACOES.get(params.get('ordering'), 'nome_cultura'))
 
+    @action(detail=False)
+    def aproveitamento(self, request):
+        """GET /api/cultura/aproveitamento/ — por cultura com colheitas encerradas: quanto entrega do esperado
+        pela ficha (média das últimas 10) e quanto a ficha prevê (100% − perda padrão), para comparar."""
+        from lotePlantio.previsao import aproveitamento_por_cultura  # lotePlantio importa cultura
+
+        reais = aproveitamento_por_cultura()
+        culturas = Cultura.objects.filter(pk__in=reais).order_by('nome_cultura')
+        return Response([{'cultura_id': c.pk, 'cultura_nome': c.nome_cultura, **reais[c.pk],
+                          'esperado_pela_ficha': round(1 - float(c.fator_perda_padrao_pct) / 100, 4)}
+                         for c in culturas])
+
     @action(detail=True, url_path='consumo-estimado')
     def consumo_estimado(self, request, pk=None):
         """GET /api/cultura/{id}/consumo-estimado/?area_m2=100"""
