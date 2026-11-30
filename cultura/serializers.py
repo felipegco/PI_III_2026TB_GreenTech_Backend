@@ -39,7 +39,7 @@ class CulturaSerializer(serializers.ModelSerializer):
         model = Cultura
         fields = ['id', 'nome_cultura', 'categoria', 'categoria_nome', 'descricao', 'tempo_medio_colheita',
                   'temperatura_minima', 'temperatura_maxima', 'umidade_minima', 'umidade_maxima',
-                  'espacamento_entre_plantas_cm', 'espacamento_entre_linhas_cm', 'plantas_por_m2',
+                  'umidade_solo_minima', 'umidade_solo_maxima', 'espacamento_entre_plantas_cm', 'espacamento_entre_linhas_cm', 'plantas_por_m2',
                   'produtividade_media_kg_m2', 'fator_perda_padrao_pct', 'unidade_base', 'unidade_base_nome',
                   'observacoes', 'insumos_padrao', 'unidades_venda']
 

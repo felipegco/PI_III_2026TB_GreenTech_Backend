@@ -20,6 +20,7 @@ class LogAuditoria(models.Model):
         PERDA = 'PERDA', 'Perda na produção'
         CONVERSAO_VENDA = 'CONVERSAO_VENDA', 'Venda de produto'
         ALERTA = 'ALERTA', 'Alerta'
+        IRRIGACAO = 'IRRIGACAO', 'Acionamento de irrigação'
         ALTERACAO_CADASTRO = 'ALTERACAO_CADASTRO', 'Alteração de cadastro'
 
     data_hora = models.DateTimeField(default=timezone.now, db_index=True)

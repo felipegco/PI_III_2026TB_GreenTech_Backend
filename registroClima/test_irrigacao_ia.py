@@ -135,11 +135,13 @@ class RotasIrrigacaoIATests(BaseIrrigacaoIA):
         self.assertFalse(resposta.data['localizacao_configurada'])
         self.assertEqual(resposta.data['previsao_chuva']['chuva_mm'], 0.0)
         valvulas = {v['mesa']: v for v in resposta.data['valvulas']}
-        self.assertEqual(set(valvulas), {'A1', 'A2'})
+        # A2 não tem sensor de solo nem comando: mesa sem válvula
+        self.assertEqual(set(valvulas), {'A1'})
+        self.assertEqual([m['mesa'] for m in resposta.data['mesas_sem_valvula']], ['A2'])
         self.assertEqual(valvulas['A1']['valvula_id'], 'VLV-A1')
         self.assertEqual(valvulas['A1']['umidade_solo'], 25.0)
         self.assertEqual(valvulas['A1']['ultima_decisao']['acao'], 'abrir')
-        self.assertIsNone(valvulas['A2']['ultima_decisao'])
+        self.assertTrue(resposta.data['pode_acionar'])
 
     def test_decisoes_no_formato_do_front(self):
         self.leitura(solo=25)
@@ -186,3 +188,112 @@ class RotasIrrigacaoIATests(BaseIrrigacaoIA):
     def test_rotas_exigem_login(self):
         for url in (URL_STATUS, URL_DECISOES):
             self.assertEqual(self.client.get(url).status_code, 401)
+
+
+URL_ACIONAR = '/api/irrigacao/acionar/'
+
+
+class AcionamentoManualTests(BaseIrrigacaoIA):
+    def setUp(self):
+        super().setUp()
+        self.leitura(solo=30)
+        self.client.force_authenticate(self.operador)
+
+    def test_abre_e_fecha_pelo_site_com_consumo_e_auditoria(self):
+        from datetime import timedelta
+
+        from auditoria.models import LogAuditoria
+        resposta = self.client.post(URL_ACIONAR, {'mesa': self.mesa.pk, 'abrir': True, 'motivo': 'Teste'})
+        self.assertEqual((resposta.status_code, resposta.data['aberta']), (201, True))
+        aberto = RegistroIrrigacao.objects.latest('id')
+        self.assertIn('[MANUAL]', aberto.observacoes)
+        # 10 minutos aberta a 8 L/min
+        RegistroIrrigacao.objects.filter(pk=aberto.pk).update(data_registro=aberto.data_registro - timedelta(minutes=10))
+        resposta = self.client.post(URL_ACIONAR, {'mesa': self.mesa.pk, 'abrir': False})
+        self.assertEqual((resposta.status_code, resposta.data['aberta']), (201, False))
+        self.assertAlmostEqual(float(RegistroIrrigacao.objects.latest('id').consumo_ciclo_l), 80, delta=1)
+        self.assertEqual(LogAuditoria.objects.filter(tipo='IRRIGACAO').count(), 2)
+        historico = self.client.get('/api/irrigacao/acionamentos/', {'origem': 'MANUAL'}).data
+        self.assertEqual([r['origem'] for r in historico], ['MANUAL', 'MANUAL'])
+
+    def test_no_automatico_quem_aciona_e_a_ia(self):
+        self.automatico()
+        resposta = self.client.post(URL_ACIONAR, {'mesa': self.mesa.pk, 'abrir': True})
+        self.assertEqual(resposta.status_code, 409)
+        self.assertIn('modo manual', resposta.data['error'])
+        self.assertFalse(self.client.get(URL_STATUS).data['pode_acionar'])
+
+    def test_recusa_estado_repetido_e_mesa_sem_valvula(self):
+        self.assertEqual(self.client.post(URL_ACIONAR, {'mesa': self.mesa.pk, 'abrir': False}).status_code, 400)
+        resposta = self.client.post(URL_ACIONAR, {'mesa': self.mesa2.pk, 'abrir': True})
+        self.assertEqual(resposta.status_code, 400)
+        self.assertIn('não tem válvula', resposta.data['error'])
+
+
+FICHA_CULTURA = {'tempo_medio_colheita': 45, 'temperatura_minima': 15, 'temperatura_maxima': 24,
+                 'umidade_minima': 55, 'umidade_maxima': 85, 'espacamento_entre_plantas_cm': 25,
+                 'espacamento_entre_linhas_cm': 25, 'produtividade_media_kg_m2': 3}
+
+
+class FaixaDaCulturaTests(BaseIrrigacaoIA):
+    def plantar(self, nome, minima, maxima, mesa=None):
+        from cultura.models import Cultura
+        from lotePlantio.fabricas import lote_de_teste
+        cultura = Cultura.objects.create(nome_cultura=nome, umidade_solo_minima=minima, umidade_solo_maxima=maxima,
+                                         **FICHA_CULTURA)
+        return lote_de_teste(cultura, mesa or self.mesa)
+
+    def test_limites_seguem_a_ficha_da_cultura(self):
+        from registroClima.ia.modelo import FaixaSolo, prever
+        # 47 % está acima dos 40 % padrão, mas abaixo da mínima de 50 % do morango: irriga
+        self.assertFalse(prever(47, 25, 70).irrigar)
+        decisao = prever(47, 25, 70, faixa_solo=FaixaSolo(50, 75, 'Morango'))
+        self.assertTrue(decisao.irrigar)
+        self.assertIn('Faixa ideal (Morango): 50,0 a 75,0 %', decisao.justificativa)
+        self.assertIn('lido 47,0', decisao.justificativa)
+        # Cultura de solo mais seco: 38 % ainda está dentro da faixa (30 a 55 %)
+        self.assertFalse(prever(38, 25, 70, faixa_solo=FaixaSolo(30, 55)).irrigar)
+
+    def test_mesa_com_duas_culturas_usa_a_mais_exigente(self):
+        from registroClima.ia.servico import faixa_solo_da_mesa
+        self.assertIsNone(faixa_solo_da_mesa(self.mesa))
+        self.plantar('Manjericão', 35, 60)
+        self.plantar('Morango', 50, 75)
+        faixa = faixa_solo_da_mesa(self.mesa)
+        self.assertEqual((faixa.cultura, faixa.minima, faixa.maxima), ('Morango', 50, 75))
+
+    def test_ficha_recusa_faixa_de_solo_estreita(self):
+        self.client.force_authenticate(self.gerente)
+        resposta = self.client.post('/api/cultura/', {**FICHA_CULTURA, 'nome_cultura': 'X', 'umidade_solo_minima': 60,
+                                                      'umidade_solo_maxima': 62}, format='json')
+        self.assertEqual(resposta.status_code, 400)
+        self.assertIn('umidade_solo_minima', str(resposta.data))
+
+
+class GatilhoDaLeituraTests(BaseIrrigacaoIA):
+    def enviar(self, **campos):
+        self.client.force_authenticate(self.operador)
+        return self.client.post('/api/clima/', {'mesa_id': self.mesa.pk, 'temperatura': 25, 'umidade': 70,
+                                                'luminosidade': 1000, 'ventilacao': 30, **campos})
+
+    def test_leitura_com_solo_seco_aciona_a_valvula_no_automatico(self):
+        self.automatico()
+        self.assertEqual(self.enviar(umidade_solo=25).status_code, 201)
+        decisao = DecisaoIrrigacao.objects.get()
+        self.assertEqual((decisao.acao, decisao.executada), ('abrir', True))
+        self.assertEqual(RegistroIrrigacao.objects.get().status_atual, 'ativa')
+
+    def test_no_manual_a_leitura_so_gera_sugestao(self):
+        self.enviar(umidade_solo=25)
+        decisao = DecisaoIrrigacao.objects.get()
+        self.assertEqual((decisao.acao, decisao.executada), ('abrir', False))
+        self.assertFalse(RegistroIrrigacao.objects.exists())
+
+    def test_leitura_sem_solo_nao_decide(self):
+        self.assertEqual(self.enviar().status_code, 201)
+        self.assertFalse(DecisaoIrrigacao.objects.exists())
+
+    def test_falha_da_ia_nao_perde_a_leitura(self):
+        with mock.patch('registroClima.ia.servico.decidir_mesa', side_effect=RuntimeError('modelo quebrado')):
+            self.assertEqual(self.enviar(umidade_solo=25).status_code, 201)
+        self.assertEqual(RegistroClima.objects.count(), 1)

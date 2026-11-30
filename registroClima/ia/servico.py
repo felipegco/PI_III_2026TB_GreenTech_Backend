@@ -3,6 +3,8 @@ Liga a árvore de decisão (modelo.py) aos dados do sistema: última leitura da 
 válvula e previsão de chuva da cidade. No modo automático a decisão vira um RegistroIrrigacao,
 que faz o papel do comando ao relé enquanto não há hardware.
 """
+import logging
+
 from django.db import transaction
 
 from configuracao.previsao import previsao_chuva
@@ -10,7 +12,9 @@ from mesa.models import Mesa
 from registroClima.models import DecisaoIrrigacao, ModoIrrigacao, RegistroClima, RegistroIrrigacao
 from registroClima.simulacao import PREFIXO_SIMULADO
 
-from .modelo import carregar_modelo, prever
+from .modelo import FaixaSolo, carregar_modelo, prever
+
+logger = logging.getLogger(__name__)
 
 PREFIXO_IA = '[IA]'
 FLUXO_PADRAO_L_MIN = 8.0
@@ -29,6 +33,19 @@ def ultima_leitura_com_solo(mesa):
     )
 
 
+def faixa_solo_da_mesa(mesa):
+    """Faixa de umidade do solo da cultura plantada na mesa. Com mais de uma cultura vale a mais exigente
+    (a de mínima mais alta): ninguém fica sem água. Mesa vazia usa a faixa padrão do modelo (None)."""
+    from lotePlantio.models import STATUS_EM_CULTIVO  # lotePlantio importa mesa; evita ciclo no carregamento
+
+    culturas = {lote.cultura_id for lote in mesa.lotes_plantio.filter(status__in=STATUS_EM_CULTIVO)
+                .select_related('cultura_id')}
+    if not culturas:
+        return None
+    cultura = max(culturas, key=lambda c: (c.umidade_solo_minima, c.umidade_solo_maxima))
+    return FaixaSolo(float(cultura.umidade_solo_minima), float(cultura.umidade_solo_maxima), cultura.nome_cultura)
+
+
 def acao_para(irrigar, aberta):
     A = DecisaoIrrigacao.Acao
     if irrigar:
@@ -41,12 +58,14 @@ def muda_a_valvula(decisao):
 
 
 def registrar_decisao(mesa, *, umidade_solo, temperatura, umidade_ar, valvula_id, aberta, previsao,
-                      modo=None, leitura=None, simulado=False, agora=None, pacote=None):
-    """Consulta a árvore com as entradas dadas e grava a DecisaoIrrigacao (ainda sem acionar a válvula)."""
+                      modo=None, leitura=None, simulado=False, agora=None, pacote=None, faixa_solo=None):
+    """Consulta a árvore com as entradas dadas e grava a DecisaoIrrigacao (ainda sem acionar a válvula).
+    Os limites de umidade do solo são os da cultura plantada na mesa (ficha técnica)."""
     pacote = pacote or carregar_modelo()
     resultado = prever(
         umidade_solo=umidade_solo, temperatura=temperatura, umidade_ar=umidade_ar,
         chuva_prevista_mm=previsao.chuva_mm, valvula_aberta=aberta, pacote=pacote,
+        faixa_solo=faixa_solo or faixa_solo_da_mesa(mesa),
     )
     justificativa = resultado.justificativa
     if not previsao.disponivel and previsao.motivo:
@@ -137,3 +156,16 @@ def decidir_todas(executar=None):
         if decisao:
             decisoes.append(decisao)
     return decisoes
+
+
+def ao_receber_leitura(leitura):
+    """Gatilho da irrigação: cada leitura com umidade do solo de uma mesa em estufa faz a IA decidir na hora.
+    No automático a válvula é acionada; no manual a sugestão aparece no painel. Uma falha aqui nunca
+    impede a leitura de ser gravada (o sensor não pode perder dado por causa da IA)."""
+    if leitura.umidade_solo is None or leitura.mesa_id.estufa_id is None:
+        return None
+    try:
+        return decidir_mesa(leitura.mesa_id)
+    except Exception:
+        logger.exception('Falha ao decidir a irrigação da mesa %s', leitura.mesa_id_id)
+        return None

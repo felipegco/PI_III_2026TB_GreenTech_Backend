@@ -2,6 +2,7 @@ import hmac
 
 from django.conf import settings
 from django.db.models import OuterRef, Subquery
+from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -10,11 +11,11 @@ from alerta.services import gerar_alertas
 from configuracao.models import LocalizacaoPropriedade
 from configuracao.previsao import previsao_chuva
 from configuracao.views import pode_configurar
-from mesa.models import Mesa
-from .ia.servico import decidir_todas, ultima_leitura_com_solo, valvula_da_mesa
+from . import controle
+from .ia.servico import PREFIXO_IA, ao_receber_leitura, decidir_todas
 from .models import DecisaoIrrigacao, ModoIrrigacao, RegistroClima, RegistroIrrigacao
 from .serializers import (
-    DecisaoIrrigacaoSerializer, ModoIrrigacaoSerializer, RegistroClimaSerializer, RegistroIrrigacaoSerializer,
+    AcionarValvulaSerializer, DecisaoIrrigacaoSerializer, ModoIrrigacaoSerializer, RegistroClimaSerializer, RegistroIrrigacaoSerializer,
 )
 
 LIMITE_DECISOES_PADRAO = 50
@@ -38,8 +39,10 @@ class RegistroClimaViewSet(viewsets.ModelViewSet):
     serializer_class = RegistroClimaSerializer
 
     def perform_create(self, serializer):
-        # Toda leitura nova, manual ou dos sensores, passa pela verificação de alertas
-        gerar_alertas(serializer.save())
+        # Toda leitura nova, manual ou dos sensores, passa pelos alertas e, com umidade do solo, pela IA da irrigação
+        leitura = serializer.save()
+        gerar_alertas(leitura)
+        ao_receber_leitura(leitura)
 
     @action(detail=False, methods=['get'])
     def ultimas(self, request):
@@ -75,32 +78,67 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def status(self, request):
-        """Modo atual, previsão de chuva usada pela IA e a situação de cada válvula com a última decisão."""
+        """Modo, previsão de chuva e o painel de cada válvula (estado, consumo de hoje, umidade do solo, cultura
+        plantada e a última decisão da IA). Mesas sem válvula (NFT) vêm à parte."""
         modo = ModoIrrigacao.atual()
+        agora = timezone.now()
+        com_valvula, sem_valvula = controle.mesas_com_valvula()
         valvulas = []
-        for mesa in Mesa.objects.filter(estufa__isnull=False).select_related('estufa').order_by('id'):
-            valvula_id, ultimo = valvula_da_mesa(mesa)
-            leitura = ultima_leitura_com_solo(mesa)
-            decisao = DecisaoIrrigacao.objects.filter(mesa_id=mesa).first()
-            valvulas.append({
-                'valvula_id': valvula_id,
-                'mesa_id': mesa.id,
-                'mesa': mesa.identificacao,
-                'estufa': mesa.estufa.nome_setor,
-                'status_atual': ultimo.status_atual if ultimo else 'inativa',
-                'desde': ultimo.data_registro if ultimo else None,
-                'umidade_solo': float(leitura.umidade_solo) if leitura else None,
-                'ultima_decisao': DecisaoIrrigacaoSerializer(decisao).data if decisao else None,
-            })
+        for mesa in com_valvula:
+            painel = controle.painel_da_mesa(mesa, agora)
+            decisao = painel['ultima_decisao']
+            painel['ultima_decisao'] = DecisaoIrrigacaoSerializer(decisao).data if decisao else None
+            valvulas.append(painel)
+        manual = modo.modo == ModoIrrigacao.Modo.MANUAL
         return Response({
             'modo': modo.modo,
             'modo_nome': modo.get_modo_display(),
             'modo_atualizado_em': modo.atualizado_em,
+            'modo_atualizado_por': (modo.atualizado_por.get_full_name() or modo.atualizado_por.get_username())
+            if modo.atualizado_por else None,
             'pode_alterar_modo': pode_configurar(request.user),
+            'pode_acionar': manual,
             'localizacao_configurada': LocalizacaoPropriedade.atual() is not None,
             'previsao_chuva': previsao_chuva().para_dict(),
+            'resumo': {'abertas': sum(1 for v in valvulas if v['aberta']), 'total': len(valvulas),
+                       'consumo_hoje_l': round(sum(v['consumo_hoje_l'] for v in valvulas), 1)},
             'valvulas': valvulas,
+            'mesas_sem_valvula': [{'mesa_id': m.id, 'mesa': m.identificacao, 'estufa': m.estufa.nome_setor}
+                                  for m in sem_valvula],
         })
+
+    @action(detail=False, methods=['post'])
+    def acionar(self, request):
+        """POST {mesa, abrir: true|false, motivo?}: abre ou fecha a válvula pelo site (só no modo manual)."""
+        entrada = AcionarValvulaSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        controle.acionar_manual(d['mesa'], abrir=d['abrir'], usuario=request.user, motivo=d['motivo'])
+        return Response(controle.painel_da_mesa(d['mesa']) | {'ultima_decisao': None}, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['get'])
+    def acionamentos(self, request):
+        """Histórico de comandos das válvulas (?mesa=&origem=IA|MANUAL|DISPOSITIVO&limite=), mais recentes primeiro."""
+        registros = RegistroIrrigacao.objects.select_related('mesa_id').order_by('-data_registro', '-id')
+        mesa = request.query_params.get('mesa')
+        if mesa:
+            if not mesa.isdigit():
+                return Response({'error': 'mesa deve ser o id numérico da mesa.'}, status=status.HTTP_400_BAD_REQUEST)
+            registros = registros.filter(mesa_id=int(mesa))
+        filtro_origem = request.query_params.get('origem')
+        if filtro_origem == 'IA':
+            registros = registros.filter(observacoes__contains=PREFIXO_IA)
+        elif filtro_origem == 'MANUAL':
+            registros = registros.filter(observacoes__contains=controle.PREFIXO_MANUAL)
+        elif filtro_origem == 'DISPOSITIVO':
+            registros = registros.exclude(observacoes__contains=PREFIXO_IA).exclude(
+                observacoes__contains=controle.PREFIXO_MANUAL)
+        try:
+            limite = max(1, min(int(request.query_params.get('limite', LIMITE_DECISOES_PADRAO)), LIMITE_DECISOES_MAXIMO))
+        except ValueError:
+            limite = LIMITE_DECISOES_PADRAO
+        return Response([{**RegistroIrrigacaoSerializer(r).data, 'mesa': r.mesa_id.identificacao,
+                          'origem': controle.origem(r)} for r in registros[:limite]])
 
     @action(detail=False, methods=['get'], url_path='decisoes-ia')
     def decisoes_ia(self, request):

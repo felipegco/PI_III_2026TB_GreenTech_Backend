@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from alerta.services import avaliar_leitura, faixa_da_mesa
+from mesa.models import Mesa
 from .models import DecisaoIrrigacao, ModoIrrigacao, RegistroClima, RegistroIrrigacao
 
 class RegistroClimaSerializer(serializers.ModelSerializer):
@@ -60,3 +61,9 @@ class DecisaoIrrigacaoSerializer(serializers.ModelSerializer):
 
 class ModoIrrigacaoSerializer(serializers.Serializer):
     modo = serializers.ChoiceField(choices=ModoIrrigacao.Modo.choices)
+
+
+class AcionarValvulaSerializer(serializers.Serializer):
+    mesa = serializers.PrimaryKeyRelatedField(queryset=Mesa.objects.select_related('estufa'))
+    abrir = serializers.BooleanField()
+    motivo = serializers.CharField(required=False, allow_blank=True, default='', max_length=200)

@@ -32,6 +32,11 @@ class Cultura(models.Model):
                                          validators=[MinValueValidator(0), MaxValueValidator(100)])
     umidade_maxima = models.DecimalField(max_digits=5, decimal_places=2,
                                          validators=[MinValueValidator(0), MaxValueValidator(100)])
+    # Umidade do solo (sensor de substrato): abaixo da mínima a mesa pede água; a irrigação vai até a máxima
+    umidade_solo_minima = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('40'),
+                                              validators=[MinValueValidator(0), MaxValueValidator(100)])
+    umidade_solo_maxima = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('65'),
+                                              validators=[MinValueValidator(0), MaxValueValidator(100)])
     espacamento_entre_plantas_cm = models.DecimalField(max_digits=6, decimal_places=2, validators=[POSITIVO])
     espacamento_entre_linhas_cm = models.DecimalField(max_digits=6, decimal_places=2, validators=[POSITIVO])
     produtividade_media_kg_m2 = models.DecimalField(max_digits=8, decimal_places=3, validators=[POSITIVO])
@@ -54,6 +59,9 @@ class Cultura(models.Model):
             erros['temperatura_minima'] = 'A temperatura mínima deve ser menor que a máxima.'
         if None not in (self.umidade_minima, self.umidade_maxima) and self.umidade_minima >= self.umidade_maxima:
             erros['umidade_minima'] = 'A umidade mínima deve ser menor que a máxima.'
+        if None not in (self.umidade_solo_minima, self.umidade_solo_maxima) and \
+                self.umidade_solo_maxima - self.umidade_solo_minima < 5:
+            erros['umidade_solo_minima'] = 'A faixa de umidade do solo precisa de pelo menos 5 pontos entre a mínima e a máxima.'
         if erros:
             raise ValidationError(erros)
 

@@ -27,7 +27,8 @@ from mesa.models import Mesa
 from configuracao.models import LocalizacaoPropriedade
 from configuracao.previsao import PrevisaoChuva
 from registroClima.ia.modelo import carregar_modelo
-from registroClima.ia.servico import executar_decisao, registrar_decisao
+from registroClima.ia.modelo import FaixaSolo
+from registroClima.ia.servico import executar_decisao, faixa_solo_da_mesa, registrar_decisao
 from registroClima.models import DecisaoIrrigacao, ModoIrrigacao, RegistroClima, RegistroIrrigacao
 from registroClima.simulacao import PREFIXO_SIMULADO
 
@@ -49,6 +50,12 @@ CULTURAS = [
     ('Pimentão', 'hortalica_fruto', 100, 18, 30, 50, 80, 50, 100, 5.0, 12, 'KG',
      'Ciclo longo; exige solo úmido e boa luminosidade.'),
 ]
+
+# Faixa de umidade do solo (%) que a IA da irrigação usa: abaixo da mínima irriga, vai até a máxima
+UMIDADE_SOLO = {
+    'Alface Crespa': (45, 70), 'Rúcula': (45, 70), 'Manjericão': (35, 60),
+    'Tomate Cereja': (40, 65), 'Morango': (45, 70), 'Pimentão': (40, 65),
+}
 
 # Receita da solução nutritiva (kg de cada sal por litro pronto)
 MISTURAS = [
@@ -264,7 +271,8 @@ class Command(BaseCommand):
                 temperatura_maxima=t_max, umidade_minima=u_min, umidade_maxima=u_max,
                 espacamento_entre_plantas_cm=e_plantas, espacamento_entre_linhas_cm=e_linhas,
                 produtividade_media_kg_m2=produtividade, fator_perda_padrao_pct=perda, unidade_base=unidade,
-                descricao=descricao,
+                descricao=descricao, umidade_solo_minima=UMIDADE_SOLO[nome][0],
+                umidade_solo_maxima=UMIDADE_SOLO[nome][1],
             )
             for (nome, categoria, ciclo, t_min, t_max, u_min, u_max, e_plantas, e_linhas, produtividade, perda,
                  unidade, descricao) in CULTURAS
@@ -491,7 +499,9 @@ class Command(BaseCommand):
             faixa, _ = faixa_da_mesa(mesa)
             centro = (faixa['temp_min'] + faixa['temp_max']) / 2
             amplitude = (faixa['temp_max'] - faixa['temp_min']) / 2 * 0.5
-            solo = self.rng.uniform(50, 68) if mesa.tem_solo else None
+            # Faixa de umidade do solo da cultura plantada (a mesma que a IA usa)
+            faixa_solo = faixa_solo_da_mesa(mesa) or FaixaSolo(40, 65)
+            solo = self.rng.uniform(faixa_solo.minima + 10, faixa_solo.maxima + 3) if mesa.tem_solo else None
             secagem = self.rng.uniform(0.3, 0.4)
             valvula, estado = f'VLV-{identificacao}', 'inativa'
             ph = self.rng.uniform(5.9, 6.3)
@@ -521,7 +531,7 @@ class Command(BaseCommand):
                 if solo is not None:
                     solo = max(solo - secagem * (1.4 if sol else 0.6), 20)
                     if identificacao == 'B2' and momento == self.agora:
-                        solo = 36.4  # termina com o solo seco e a válvula recém-aberta
+                        solo = faixa_solo.minima - 8.6  # termina com o solo seco e a válvula recém-aberta
 
                 leitura = RegistroClima.objects.create(
                     mesa_id=mesa, data_registro=momento,
@@ -553,7 +563,7 @@ class Command(BaseCommand):
                 decisao = registrar_decisao(
                     mesa, umidade_solo=solo, temperatura=temperatura, umidade_ar=umidade, valvula_id=valvula,
                     aberta=estado == 'ativa', previsao=previsao, modo=automatico, leitura=leitura,
-                    simulado=True, agora=momento, pacote=pacote,
+                    simulado=True, agora=momento, pacote=pacote, faixa_solo=faixa_solo,
                 )
                 total_decisoes += 1
                 if decisao.acao == DecisaoIrrigacao.Acao.ABRIR:
@@ -565,11 +575,12 @@ class Command(BaseCommand):
                     if momento == self.agora:
                         continue  # irrigação em andamento
                     # Ao fim do ciclo o solo está úmido e a IA manda fechar
-                    solo = max(solo + duracao * self.rng.uniform(1.6, 1.9), 65.5 + self.rng.uniform(0, 4))
+                    solo = max(solo + duracao * self.rng.uniform(1.6, 1.9), faixa_solo.maxima + 0.5 + self.rng.uniform(0, 4))
                     fim = momento + timedelta(minutes=1 + duracao)
                     fechamento = registrar_decisao(
                         mesa, umidade_solo=solo, temperatura=temperatura, umidade_ar=umidade, valvula_id=valvula,
                         aberta=True, previsao=previsao, modo=automatico, simulado=True, agora=fim, pacote=pacote,
+                        faixa_solo=faixa_solo,
                     )
                     total_decisoes += 1
                     if fechamento.acao == DecisaoIrrigacao.Acao.FECHAR:
