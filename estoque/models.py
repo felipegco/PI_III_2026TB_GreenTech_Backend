@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 from funcionarios.models import Funcionario
 from lotePlantio.models import LotePlantio
@@ -73,3 +74,56 @@ class NotaFiscalImportada(models.Model):
         quem = f" por {self.funcionario.nome_completo}" if self.funcionario else ""
         return (f"A nota {self.numero or ''} de {self.fornecedor or self.cnpj_fornecedor} já foi importada "
                 f"em {self.importada_em:%d/%m/%Y}{quem}. Nada foi lançado de novo.").replace("nota  de", "nota de")
+
+
+class ProdutoEstoque(models.Model):
+    """Saldo do produto colhido de uma cultura numa embalagem (unidade_venda) ou a granel (sem embalagem,
+    na unidade base da cultura). Só o ProdutoEstoqueService (estoque/services.py) altera o saldo."""
+    cultura = models.ForeignKey('cultura.Cultura', on_delete=models.PROTECT, related_name='produtos_estoque')
+    unidade_venda = models.ForeignKey('cultura.UnidadeVenda', on_delete=models.PROTECT, null=True, blank=True)
+    saldo = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+
+    class Meta:
+        db_table = 'produto_estoque'
+        constraints = [
+            models.UniqueConstraint(fields=['cultura', 'unidade_venda'], name='produto_unico_por_embalagem'),
+            models.UniqueConstraint(fields=['cultura'], condition=models.Q(unidade_venda__isnull=True),
+                                    name='produto_a_granel_unico'),
+        ]
+
+    def __str__(self):
+        return f'{self.cultura} - {self.unidade_venda or "a granel"}'
+
+
+class MovimentoProduto(models.Model):
+    """Histórico imutável do produto colhido: entra na colheita, sai na venda ou na perda pós-colheita."""
+
+    class Tipo(models.TextChoices):
+        ENTRADA_COLHEITA = 'ENTRADA_COLHEITA', 'Entrada da colheita'
+        SAIDA_VENDA = 'SAIDA_VENDA', 'Venda'
+        SAIDA_PERDA = 'SAIDA_PERDA', 'Perda pós-colheita'
+        ESTORNO = 'ESTORNO', 'Estorno'
+
+    produto = models.ForeignKey(ProdutoEstoque, on_delete=models.PROTECT, related_name='movimentos')
+    tipo = models.CharField(max_length=20, choices=Tipo.choices)
+    quantidade = models.DecimalField(max_digits=12, decimal_places=3)  # com sinal
+    saldo_apos = models.DecimalField(max_digits=12, decimal_places=3)
+    colheita = models.ForeignKey('colheita.Colheita', on_delete=models.PROTECT, null=True, blank=True,
+                                 related_name='movimentos_produto')
+    estorno_de = models.OneToOneField('self', on_delete=models.RESTRICT, null=True, blank=True,
+                                      related_name='estornado_por')
+    justificativa = models.TextField(blank=True, default='')
+    funcionario = models.ForeignKey(Funcionario, on_delete=models.SET_NULL, null=True, blank=True)
+    data_hora = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = 'movimento_produto'
+        ordering = ['-data_hora', '-id']
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise PermissionError('Movimento de produto não pode ser alterado; faça um estorno.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError('Movimento de produto não pode ser excluído; faça um estorno.')

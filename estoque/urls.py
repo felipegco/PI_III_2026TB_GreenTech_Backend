@@ -1,11 +1,14 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from .views import EstoqueViewSet, OcrNotaFiscalView, ConfirmarLoteNfView
+from .views import (ConfirmarLoteNfView, EstoqueViewSet, MovimentoProdutoViewSet, OcrNotaFiscalView,
+                    ProdutoEstoqueViewSet)
 from insumo.views import PrevisaoEstoqueView
 
 router = DefaultRouter()
 # /api/estoque/
 router.register(r'estoque', EstoqueViewSet)
+router.register(r'produtos-estoque', ProdutoEstoqueViewSet)
+router.register(r'movimentos-produto', MovimentoProdutoViewSet)
 
 urlpatterns = [
     # /api/estoque/ocr-nota-fiscal/

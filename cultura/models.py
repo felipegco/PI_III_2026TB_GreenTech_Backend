@@ -95,3 +95,25 @@ class CulturaInsumoPadrao(models.Model):
             raise ValidationError({'periodicidade_dias': 'Informe de quantos em quantos dias o manejo se repete.'})
         if self.fase == self.Fase.PLANTIO and self.periodicidade_dias:
             raise ValidationError({'periodicidade_dias': 'Insumo do plantio é aplicado uma vez só, sem periodicidade.'})
+
+
+class UnidadeVenda(models.Model):
+    """Embalagem comercial da cultura: quanto da unidade base (kg ou unidade) vai em cada uma.
+    Ex.: bandeja 250 g = 0,25 kg; caixa com 12 pés = 12 un."""
+    cultura = models.ForeignKey(Cultura, on_delete=models.CASCADE, related_name='unidades_venda')
+    nome = models.CharField(max_length=60)
+    quantidade_base = models.DecimalField(max_digits=10, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])
+    padrao = models.BooleanField(default=False)
+    ativa = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'unidade_venda'
+        ordering = ['-padrao', 'quantidade_base']
+        constraints = [
+            models.UniqueConstraint(fields=['cultura', 'nome'], name='unidade_venda_unica_na_cultura'),
+            models.UniqueConstraint(fields=['cultura'], condition=models.Q(padrao=True),
+                                    name='uma_unidade_venda_padrao_por_cultura'),
+        ]
+
+    def __str__(self):
+        return f'{self.nome} ({self.quantidade_base} {self.cultura.get_unidade_base_display().lower()})'

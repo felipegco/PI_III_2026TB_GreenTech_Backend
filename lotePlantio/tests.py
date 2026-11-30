@@ -175,19 +175,22 @@ class RotasProducaoTests(Base, APITestCase):
         lote.refresh_from_db()
         self.assertEqual((lote.area_m2, lote.status, lote.observacoes), (Decimal('10'), Status.ATIVO, 'Ok'))
 
-    def test_colheita_informa_so_o_total_e_calcula_a_perda(self):
+    def test_colheita_unica_encerra_e_calcula_a_perda(self):
         lote = self.plantar('10')  # esperado 30 kg
-        resposta = self.client.post('/api/colheita/', {'lote_id': lote.pk, 'quantidade_colhida': '26.5'})
+        resposta = self.client.post('/api/colheita/', {'lote_id': lote.pk, 'quantidade_colhida': '26.5',
+                                                       'encerrar': True})
         self.assertEqual(resposta.status_code, 201, resposta.data)
-        self.assertEqual(Decimal(resposta.data['quantidade_perda']), Decimal('3.5'))
+        ordem = self.client.get(f'/api/ordens-colheita/{resposta.data["ordem"]}/').data
+        self.assertEqual((ordem['status'], Decimal(ordem['perda']), Decimal(ordem['perda_pct'])),
+                         ('REALIZADA', Decimal('3.5'), Decimal('11.67')))
         lote.refresh_from_db()
         self.assertEqual(lote.status, Status.COLHIDO)
         self.assertEqual(self.client.post('/api/colheita/', {'lote_id': lote.pk, 'quantidade_colhida': 1}).status_code, 400)
-        self.assertTrue(LogAuditoria.objects.filter(tipo='COLHEITA', detalhes__perda='3.500').exists())
 
     def test_perda_total(self):
         lote = self.plantar('10')
-        resposta = self.client.post(f'{URL_LOTES}{lote.pk}/registrar_perda/', {'motivo': 'Granizo'})
+        resposta = self.client.post(f'{URL_LOTES}{lote.pk}/registrar_perda/',
+                                    {'motivo': 'CLIMA', 'descricao': 'Granizo', 'total': True})
         self.assertEqual((resposta.status_code, resposta.data['status']), (200, Status.PERDIDO))
         self.assertEqual(services.area_disponivel(self.mesa), 20)
 

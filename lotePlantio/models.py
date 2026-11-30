@@ -29,6 +29,8 @@ class LotePlantio(models.Model):
     unidade_producao = models.CharField(max_length=2, choices=Cultura.UnidadeBase.choices)
     status = models.CharField(max_length=2, choices=StatusPlantio.choices, default=StatusPlantio.ATIVO,
                               db_index=True)
+    # Soma das perdas registradas durante o cultivo (PerdaProducao), na unidade da produção
+    perda_acumulada = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     observacoes = models.TextField(blank=True, default='')
 
     class Meta:
@@ -37,6 +39,38 @@ class LotePlantio(models.Model):
 
     def __str__(self):
         return f'{self.codigo} - {self.cultura_id}'
+
+
+class PerdaProducao(models.Model):
+    """Perda parcial ou total durante o cultivo. Informada em kg ou em plantas; o service converte para a
+    unidade da produção do lote e abate da produção esperada."""
+
+    class Motivo(models.TextChoices):
+        PRAGA = 'PRAGA', 'Praga'
+        DOENCA = 'DOENCA', 'Doença'
+        CLIMA = 'CLIMA', 'Clima'
+        MANUSEIO = 'MANUSEIO', 'Manuseio'
+        IRRIGACAO = 'IRRIGACAO', 'Irrigação'
+        OUTRO = 'OUTRO', 'Outro'
+
+    class Unidade(models.TextChoices):
+        KG = 'KG', 'kg'
+        PLANTAS = 'UN', 'plantas'
+
+    lote = models.ForeignKey(LotePlantio, on_delete=models.PROTECT, related_name='perdas')
+    quantidade = models.DecimalField(max_digits=12, decimal_places=3)
+    unidade = models.CharField(max_length=2, choices=Unidade.choices)
+    # Convertida para a unidade da produção do lote (kg ou unidade de venda)
+    quantidade_base = models.DecimalField(max_digits=12, decimal_places=3)
+    motivo = models.CharField(max_length=10, choices=Motivo.choices, db_index=True)
+    descricao = models.TextField(blank=True, default='')
+    data = models.DateField(db_index=True)
+    funcionario = models.ForeignKey('funcionarios.Funcionario', on_delete=models.SET_NULL, null=True, blank=True)
+    registrada_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'perda_producao'
+        ordering = ['-data', '-id']
 
 
 class ManejoExecucao(models.Model):

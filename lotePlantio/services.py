@@ -16,7 +16,8 @@ from cultura.models import Cultura, CulturaInsumoPadrao
 from GrennTech_backend.regras import RegraDeNegocio
 from insumo import services as estoque
 from mesa.models import Mesa
-from .models import STATUS_EM_CULTIVO, LotePlantio, ManejoExecucao
+from funcionarios.models import Funcionario
+from .models import STATUS_EM_CULTIVO, LotePlantio, ManejoExecucao, PerdaProducao
 
 Status = LotePlantio.StatusPlantio
 TRES_CASAS = Decimal('0.001')
@@ -184,20 +185,70 @@ def criar_lote(*, cultura: Cultura, mesa: Mesa, area_m2, data_plantio: date, usu
     return lote
 
 
+def esperado_restante(lote: LotePlantio) -> Decimal:
+    """Produção esperada pela ficha menos as perdas já registradas no cultivo."""
+    return max(lote.expectativa_producao - lote.perda_acumulada, Decimal(0))
+
+
+def converter_perda(lote: LotePlantio, quantidade: Decimal, unidade: str) -> Decimal:
+    """Perda em kg ou em plantas -> unidade da produção do lote.
+
+    Plantas sempre convertem (cada planta vale esperado / plantas estimadas). Quilos só fazem sentido
+    quando o lote é medido em kg; para cultura vendida por unidade, informe em plantas."""
+    if unidade == PerdaProducao.Unidade.PLANTAS:
+        por_planta = lote.expectativa_producao / max(lote.quantidade_plantas_estimada, 1)
+        return (quantidade * por_planta).quantize(TRES_CASAS)
+    if lote.unidade_producao != Cultura.UnidadeBase.KG:
+        raise RegraDeNegocio(f'{lote.cultura_id} é medida por unidade: informe a perda em plantas.')
+    return quantidade.quantize(TRES_CASAS)
+
+
 @transaction.atomic
-def registrar_perda_total(lote: LotePlantio, *, motivo: str, usuario) -> LotePlantio:
+def registrar_perda(lote: LotePlantio, *, motivo: str, usuario, quantidade=None, unidade=None, total=False,
+                    descricao='', data=None) -> PerdaProducao:
+    """Perda durante o cultivo. Parcial: abate da produção esperada e o lote segue em cultivo.
+    Total (ou quando as perdas somam todo o esperado): o lote vira perdido e a ordem aberta é cancelada."""
     lote = LotePlantio.objects.select_for_update().get(pk=lote.pk)
     if lote.status not in STATUS_EM_CULTIVO:
         raise RegraDeNegocio(f'O lote {lote.codigo} já está encerrado ({lote.get_status_display()}).')
-    if not (motivo or '').strip():
-        raise RegraDeNegocio('Informe o motivo da perda.')
-    antes = lote.status
-    lote.status = Status.PERDIDO
-    lote.save(update_fields=['status'])
-    auditoria.registrar(auditoria.Tipo.PERDA, usuario, lote, f'Perda total do lote {lote.codigo}: {motivo}',
-                        antes={'status': antes}, depois={'status': lote.status},
-                        detalhes={'motivo': motivo, 'expectativa_perdida': lote.expectativa_producao})
-    return lote
+    if motivo not in PerdaProducao.Motivo.values:
+        raise RegraDeNegocio('Escolha o motivo da perda.')
+    data = data or timezone.localdate()
+    if data < lote.data_plantio or data > timezone.localdate():
+        raise RegraDeNegocio('A data da perda precisa estar entre o plantio e hoje.')
+
+    restante = esperado_restante(lote)
+    if total:
+        quantidade, unidade, base = restante, lote.unidade_producao, restante
+    else:
+        quantidade = estoque.decimal(quantidade)
+        if quantidade <= 0:
+            raise RegraDeNegocio('A quantidade perdida deve ser maior que zero.')
+        base = min(converter_perda(lote, quantidade, unidade), restante)
+
+    perda = PerdaProducao.objects.create(
+        lote=lote, quantidade=quantidade, unidade=unidade, quantidade_base=base, motivo=motivo,
+        descricao=descricao or '', data=data, funcionario=Funcionario.do_usuario(usuario) if usuario else None,
+    )
+    lote.perda_acumulada += base
+    perdeu_tudo = total or lote.perda_acumulada >= lote.expectativa_producao
+    campos = ['perda_acumulada']
+    if perdeu_tudo:
+        lote.status = Status.PERDIDO
+        campos.append('status')
+        lote.ordens_colheita.filter(status='PENDENTE').update(status='CANCELADA', encerrada_em=timezone.now(),
+                                                              observacao='Cancelada: lote perdido.')
+    lote.save(update_fields=campos)
+    unidade_lote = lote.get_unidade_producao_display().lower()
+    auditoria.registrar(
+        auditoria.Tipo.PERDA, usuario, lote,
+        f'{"Perda total" if perdeu_tudo else "Perda parcial"} no lote {lote.codigo}: '
+        f'{estoque.formatar(base)} ({unidade_lote}), {perda.get_motivo_display().lower()}'
+        + (f' - {descricao}' if descricao else ''),
+        detalhes={'perda_id': perda.pk, 'quantidade': quantidade, 'unidade': unidade, 'convertida': base,
+                  'perda_acumulada': lote.perda_acumulada, 'lote_perdido': perdeu_tudo},
+    )
+    return perda
 
 
 def datas_de_manejo(lote: LotePlantio, item: CulturaInsumoPadrao, ate: date) -> list[date]:
@@ -243,9 +294,12 @@ def executar_manejo(hoje: date | None = None, usuario=None) -> dict:
 def marcar_prontos(hoje: date | None = None) -> list[str]:
     """Lotes em cultivo que chegaram à data prevista viram "pronto para colher"."""
     hoje = hoje or timezone.localdate()
+    from colheita.services import abrir_ordem  # colheita importa este módulo
+
     prontos = list(LotePlantio.objects.filter(status=Status.ATIVO, data_prevista_colheita__lte=hoje))
     for lote in prontos:
         LotePlantio.objects.filter(pk=lote.pk).update(status=Status.PRONTO)
+        abrir_ordem(lote, usuario=None)
         auditoria.registrar(auditoria.Tipo.ALTERACAO_CADASTRO, None, lote,
                             f'Lote {lote.codigo} chegou à data prevista e está pronto para colher',
                             antes={'status': Status.ATIVO}, depois={'status': Status.PRONTO},

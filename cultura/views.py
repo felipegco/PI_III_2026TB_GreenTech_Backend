@@ -33,7 +33,7 @@ class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         params = self.request.query_params
-        queryset = Cultura.objects.prefetch_related('insumos_padrao__insumo')
+        queryset = Cultura.objects.prefetch_related('insumos_padrao__insumo', 'unidades_venda')
         if params.get('busca'):
             queryset = queryset.filter(nome_cultura__icontains=params['busca'])
         if params.get('categoria'):

@@ -1,7 +1,7 @@
 from datetime import datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import mixins, status, viewsets
@@ -19,8 +19,9 @@ from GrennTech_backend.regras import RegraDeNegocio
 from insumo import services as estoque
 from insumo.models import MovimentacaoInsumo
 from . import services
-from .models import STATUS_EM_CULTIVO, LotePlantio
-from .serializers import LotePlantioSerializer, PlantioSerializer, RegistrarPerdaSerializer
+from .models import STATUS_EM_CULTIVO, LotePlantio, PerdaProducao
+from .serializers import (LotePlantioSerializer, PerdaProducaoSerializer, PlantioSerializer,
+                          RegistrarPerdaSerializer)
 
 Status = LotePlantio.StatusPlantio
 ORDENACOES = {'plantio': 'data_plantio', '-plantio': '-data_plantio', 'colheita': 'data_prevista_colheita',
@@ -48,7 +49,7 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     def get_queryset(self):
         p = self.request.query_params
-        queryset = LotePlantio.objects.select_related('cultura_id', 'mesa_id__estufa')
+        queryset = LotePlantio.objects.select_related('cultura_id', 'mesa_id__estufa').prefetch_related('ordens_colheita')
         if p.get('status'):
             queryset = queryset.filter(status__in=p['status'].split(','))
         for parametro, campo in (('cultura', 'cultura_id'), ('mesa', 'mesa_id'), ('estufa', 'mesa_id__estufa')):
@@ -107,11 +108,14 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @action(detail=True, methods=['post'])
     def registrar_perda(self, request, pk=None):
-        """Perda total do lote (praga, doença, clima). Perdas parciais chegam com as ordens de colheita."""
+        """Perda no cultivo: parcial (abate do esperado) ou total (lote perdido)."""
         entrada = RegistrarPerdaSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
-        lote = services.registrar_perda_total(self.get_object(), motivo=entrada.validated_data['motivo'],
-                                              usuario=request.user)
+        d = entrada.validated_data
+        services.registrar_perda(self.get_object(), motivo=d['motivo'], descricao=d['descricao'], usuario=request.user,
+                                 quantidade=d.get('quantidade'), unidade=d.get('unidade'), total=d['total'],
+                                 data=d.get('data'))
+        lote = self.get_queryset().get(pk=pk)
         return Response(self.get_serializer(lote, context=contexto_de_lotes([lote])).data)
 
     @action(detail=True)
@@ -135,6 +139,40 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
                      'usuario': c.funcionario_id.nome_completo if c.funcionario_id else 'Sistema'}
                     for c in colheitas]
         return Response(sorted(eventos, key=lambda e: e['data_hora'], reverse=True))
+
+
+def filtrar_perdas(params):
+    queryset = PerdaProducao.objects.select_related('lote__cultura_id', 'lote__mesa_id', 'funcionario')
+    for parametro, campo in (('lote', 'lote'), ('cultura', 'lote__cultura_id'), ('motivo', 'motivo')):
+        if params.get(parametro):
+            queryset = queryset.filter(**{campo: params[parametro]})
+    if parse_date(params.get('inicio') or ''):
+        queryset = queryset.filter(data__gte=params['inicio'])
+    if parse_date(params.get('fim') or ''):
+        queryset = queryset.filter(data__lte=params['fim'])
+    return queryset
+
+
+class PerdaProducaoViewSet(viewsets.ReadOnlyModelViewSet):
+    """Perdas no cultivo (?lote=&cultura=&motivo=&inicio=&fim=). Registrar: POST /lotes/{id}/registrar_perda/.
+    GET /perdas/resumo/ soma por motivo e por cultura, nas duas unidades (kg e unidade)."""
+    serializer_class = PerdaProducaoSerializer
+    queryset = PerdaProducao.objects.all()
+
+    def get_queryset(self):
+        return filtrar_perdas(self.request.query_params)
+
+    @action(detail=False)
+    def resumo(self, request):
+        perdas = self.get_queryset()
+        def somar(campo):
+            linhas = perdas.values(campo, 'lote__unidade_producao').annotate(total=Sum('quantidade_base'), registros=Count('id'))
+            return [{'chave': l[campo], 'unidade': l['lote__unidade_producao'], 'total': l['total'],
+                     'registros': l['registros']} for l in linhas.order_by('-total')]
+        nomes_motivo = dict(PerdaProducao.Motivo.choices)
+        por_motivo = [{**l, 'nome': nomes_motivo.get(l['chave'], l['chave'])} for l in somar('motivo')]
+        por_cultura = [{**l, 'nome': l['chave']} for l in somar('lote__cultura_id__nome_cultura')]
+        return Response({'por_motivo': por_motivo, 'por_cultura': por_cultura, 'registros': perdas.count()})
 
 
 class PreviaPlantioView(APIView):
@@ -192,7 +230,7 @@ class ResumoProducaoView(APIView):
             janela = {'KG': 0, 'UN': 0}
             for lote in ativos:
                 if lote.data_prevista_colheita <= limite:
-                    janela[lote.unidade_producao] += lote.expectativa_producao * contexto[lote.cultura_id_id]
+                    janela[lote.unidade_producao] += services.esperado_restante(lote) * contexto[lote.cultura_id_id]
             # Unidade (pé de alface, maço) não se divide: arredonda para inteiro
             previsao[str(dias)] = {unidade: round(valor, 0 if unidade == 'UN' else 1) for unidade, valor in janela.items()}
         prontos = [lote for lote in ativos if lote.status == Status.PRONTO]

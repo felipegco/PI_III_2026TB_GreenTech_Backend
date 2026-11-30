@@ -9,18 +9,19 @@ from django.db import transaction
 from django.utils import timezone
 
 from alerta.models import Alerta
+from auditoria.models import LogAuditoria
 from alerta.services import faixa_da_mesa, gerar_alertas
-from colheita.models import Colheita
-from cultura.models import Cultura, CulturaInsumoPadrao
-from estoque.models import Estoque
+from colheita import services as colheitas
+from colheita.models import Colheita, OrdemColheita
+from cultura.models import Cultura, CulturaInsumoPadrao, UnidadeVenda
+from estoque import services as produto_estoque
+from estoque.models import Estoque, MovimentoProduto, ProdutoEstoque
 from estufa.models import Estufa
 from funcionarios.models import Funcionario
-from auditoria.models import LogAuditoria
 from insumo import services as estoque
 from insumo.models import Insumo, InsumoComponente, MovimentacaoInsumo
-from auditoria import services as auditoria
 from lotePlantio import services as producao
-from lotePlantio.models import LotePlantio, ManejoExecucao
+from lotePlantio.models import LotePlantio, ManejoExecucao, PerdaProducao
 from mesa.models import Mesa
 from configuracao.models import LocalizacaoPropriedade
 from configuracao.previsao import PrevisaoChuva
@@ -102,6 +103,35 @@ LOTES_PERDIDOS = [
     ('A3', 'Rúcula', 56, 40, 20, 'Infestação de pulgão detectada tarde; lote descartado.'),
 ]
 
+# Embalagens de venda (a primeira é a padrão): nome, quantidade na unidade base da cultura (kg ou unidade)
+UNIDADES_VENDA = {
+    'Alface Crespa': [('Unidade', 1), ('Caixa com 12 pés', 12)],
+    'Rúcula': [('Maço 200 g', 0.2), ('Caixa 2 kg', 2)],
+    'Manjericão': [('Maço 100 g', 0.1)],
+    'Tomate Cereja': [('Bandeja 250 g', 0.25), ('Caixa 5 kg', 5)],
+    'Morango': [('Bandeja 250 g', 0.25), ('Caixa 2 kg', 2)],
+    'Pimentão': [('Caixa 10 kg', 10)],
+}
+
+# Perdas no cultivo: (mesa, cultura), quantidade, unidade (KG ou UN = plantas), motivo, descrição, dias atrás
+PERDAS_PARCIAIS = [
+    (('B1', 'Tomate Cereja'), 6, 'UN', 'DOENCA', 'Requeima em plantas da ponta da bancada.', 12),
+    (('B2', 'Morango'), 3, 'KG', 'PRAGA', 'Ácaro-rajado; frutos descartados.', 9),
+    (('A3', 'Alface Crespa'), 20, 'UN', 'IRRIGACAO', 'Entupimento no perfil 3 por dois dias.', 5),
+]
+
+# Colheitas parciais do morango (kg, dias atrás)
+COLHEITAS_PARCIAIS_MORANGO = [(9.5, 6), (7.25, 2)]
+
+# Saídas do produto colhido: cultura, embalagem, quantidade, tipo, justificativa
+SAIDAS_PRODUTO = [
+    ('Alface Crespa', 'Unidade', 300, 'SAIDA_VENDA', 'Pedido do Hortifruti Central', 5),
+    ('Rúcula', 'Maço 200 g', 60, 'SAIDA_VENDA', 'Feira de sábado', 23),
+    ('Manjericão', 'Maço 100 g', 40, 'SAIDA_VENDA', 'Restaurante Bella Massa', 28),
+    ('Morango', 'Bandeja 250 g', 30, 'SAIDA_VENDA', 'Pedido do Hortifruti Central', 1),
+    ('Morango', 'Bandeja 250 g', 4, 'SAIDA_PERDA', 'Bandejas amassadas no transporte', 1),
+]
+
 # nome, tipo, unidade, estoque mínimo, fornecedor, dias até vencer, compras (dias atrás, quantidade),
 # consumo por dia útil no início do histórico, fator do consumo no fim (1,6 = consumo 60% maior hoje)
 INSUMOS = [
@@ -176,8 +206,9 @@ class Command(BaseCommand):
                           + ', '.join(u for _, _, _, u, _ in EQUIPE if u))
 
     def _limpar(self):
-        for modelo in (LogAuditoria, Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, Colheita, Estoque, ManejoExecucao, MovimentacaoInsumo,
-                       CulturaInsumoPadrao, InsumoComponente, Insumo, LotePlantio, Mesa, Estufa, Cultura):
+        for modelo in (LogAuditoria, Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, MovimentoProduto,
+                       ProdutoEstoque, Colheita, OrdemColheita, Estoque, ManejoExecucao, PerdaProducao,
+                       MovimentacaoInsumo, UnidadeVenda, CulturaInsumoPadrao, InsumoComponente, Insumo, LotePlantio, Mesa, Estufa, Cultura):
             modelo.objects.all().delete()
         # Funcionários ligados a um login (como o do admin) continuam existindo
         Funcionario.objects.filter(usuario__isnull=True).delete()
@@ -269,25 +300,64 @@ class Command(BaseCommand):
                                                    for dia in producao.datas_de_manejo(lote, item, self.hoje))
         return lote
 
+    def _criar_unidades_venda(self):
+        for cultura, embalagens in UNIDADES_VENDA.items():
+            UnidadeVenda.objects.bulk_create(
+                UnidadeVenda(cultura=self.culturas[cultura], nome=nome, quantidade_base=qtd, padrao=(i == 0))
+                for i, (nome, qtd) in enumerate(embalagens))
+
+    def _colher(self, lote, quantidade, quem, dias_atras, encerrar):
+        """Pelo ColheitaService: ordem, colheita na embalagem padrão e entrada no estoque do produto."""
+        padrao = lote.cultura_id.unidades_venda.filter(padrao=True).first()
+        ordem = colheitas.abrir_ordem(lote, usuario=None)
+        colheita = colheitas.registrar_colheita(ordem, usuario=self._funcionario(quem).usuario,
+                                                quantidade_colhida=quantidade, unidade_venda=padrao,
+                                                data=self._dia(dias_atras), encerrar=encerrar)
+        # Histórico: a ordem foi aberta na data prevista e encerrada no dia da colheita, não hoje
+        datas = {'criada_em': self._momento(max(dias_atras, (self.hoje - lote.data_prevista_colheita).days), 7)}
+        if encerrar:
+            datas['encerrada_em'] = self._momento(dias_atras, 17)
+        OrdemColheita.objects.filter(pk=ordem.pk).update(**datas)
+        return colheita
+
     def _criar_lotes(self):
+        self._criar_unidades_venda()
         # Primeiro os encerrados: o aproveitamento histórico deles corrige a estimativa dos que estão em cultivo
-        colhedores = ['rafael.souza', 'Diego Martins', 'rafael.souza', 'Diego Martins']
-        for (mesa, cultura, dias, dias_colheita, area, fracao), quem in zip(LOTES_COLHIDOS, colhedores):
-            lote = self._novo_lote(mesa, cultura, dias, area, status=CO)
-            colhido = (lote.expectativa_producao * Decimal(str(fracao))).quantize(Decimal('1' if lote.unidade_producao == 'UN' else '0.1'))
-            Colheita.objects.create(lote_id=lote, funcionario_id=self._funcionario(quem),
-                                    data_colheita=self._dia(dias_colheita), quantidade_colhida=colhido,
-                                    quantidade_perda=max(lote.expectativa_producao - colhido, 0))
+        for mesa, cultura, dias, dias_colheita, area, fracao in LOTES_COLHIDOS:
+            lote = self._novo_lote(mesa, cultura, dias, area)
+            casas = Decimal('1' if lote.unidade_producao == 'UN' else '0.1')
+            self._colher(lote, (lote.expectativa_producao * Decimal(str(fracao))).quantize(casas), 'rafael.souza',
+                         dias_colheita, encerrar=True)
 
         for mesa, cultura, dias, dias_perda, area, motivo in LOTES_PERDIDOS:
-            lote = self._novo_lote(mesa, cultura, dias, area, status=PE)
-            auditoria.registrar(auditoria.Tipo.PERDA, self._funcionario('bruna.lima').usuario, lote,
-                                f'Perda total do lote {lote.codigo}: {motivo}', detalhes={'motivo': motivo},
-                                momento=self._momento(dias_perda, 10))
+            lote = self._novo_lote(mesa, cultura, dias, area)
+            producao.registrar_perda(lote, motivo='PRAGA', descricao=motivo, total=True, data=self._dia(dias_perda),
+                                     usuario=self._funcionario('bruna.lima').usuario)
 
+        lotes = {}
         for mesa, cultura, dias, area in LOTES_EM_CULTIVO:
-            self._novo_lote(mesa, cultura, dias, area)
+            lotes[(mesa, cultura)] = self._novo_lote(mesa, cultura, dias, area)
+        for (mesa, cultura), quantidade, unidade, motivo, descricao, dias in PERDAS_PARCIAIS:
+            producao.registrar_perda(lotes[(mesa, cultura)], quantidade=quantidade, unidade=unidade, motivo=motivo,
+                                     descricao=descricao, data=self._dia(dias),
+                                     usuario=self._funcionario('bruna.lima').usuario)
+        # Morango é colhido várias vezes: ordem aberta com duas colheitas parciais
+        for quantidade, dias in COLHEITAS_PARCIAIS_MORANGO:
+            self._colher(lotes[('B2', 'Morango')], quantidade, 'bruna.lima', dias, encerrar=False)
         producao.marcar_prontos(self.hoje)
+        self._vender()
+
+    def _vender(self):
+        """Parte do produto colhido já saiu: vendas e uma perda pós-colheita."""
+        for cultura, embalagem, quantidade, tipo, justificativa, dias in SAIDAS_PRODUTO:
+            produto = ProdutoEstoque.objects.get(cultura=self.culturas[cultura], unidade_venda__nome=embalagem)
+            saida = produto_estoque.registrar_saida(produto, quantidade, tipo=tipo, justificativa=justificativa,
+                                                    usuario=self._funcionario('carla.mendes').usuario)
+            MovimentoProduto.objects.filter(pk=saida.pk).update(data_hora=self._momento(dias, 15))
+        # Entradas na data da colheita que as gerou (o service grava a hora em que roda)
+        for movimento in MovimentoProduto.objects.filter(colheita__isnull=False).select_related('colheita'):
+            dias = (self.hoje - movimento.colheita.data_colheita).days
+            MovimentoProduto.objects.filter(pk=movimento.pk).update(data_hora=self._momento(dias, 16))
 
     def _movimentar_insumo(self, insumo, tipo, quantidade, quando, motivo, quem='rafael.souza'):
         """Pelo EstoqueService, como na tela: saldo, histórico e auditoria saem coerentes."""

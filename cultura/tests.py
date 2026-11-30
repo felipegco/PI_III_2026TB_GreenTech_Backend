@@ -156,3 +156,31 @@ class RotaCulturaTests(APITestCase):
         item = self.client.get(URL).data[0]
         for campo in ('lotes_ativos', 'proxima_colheita', 'total_colhido', 'taxa_producao'):
             self.assertNotIn(campo, item)
+
+    def test_editar_ficha_com_manejo_ja_aplicado(self):
+        from datetime import date, timedelta
+
+        from estufa.models import Estufa
+        from lotePlantio.fabricas import lote_de_teste
+        from lotePlantio.models import ManejoExecucao
+        from mesa.models import Mesa
+        alface = cultura()
+        manejo = CulturaInsumoPadrao.objects.create(cultura=alface, insumo=self.adubo, quantidade_por_m2='0.01',
+                                                    fase='MANUTENCAO', periodicidade_dias=7)
+        mesa = Mesa.objects.create(estufa=Estufa.objects.create(nome_setor='E', tipo_cultivo='x', area_m2=10),
+                                   identificacao='M', area_m2=5)
+        lote = lote_de_teste(alface, mesa, data_plantio=date.today() - timedelta(days=10))
+        ManejoExecucao.objects.create(lote=lote, item_padrao=manejo, data=date.today())
+        # Mudar a dose atualiza o mesmo item; tirar da lista desativa (o manejo já feito continua no histórico)
+        url = f'{URL}{alface.pk}/'
+        resposta = self.client.patch(url, {'insumos_padrao': [
+            {'insumo': self.adubo.pk, 'quantidade_por_m2': '0.02', 'fase': 'MANUTENCAO', 'periodicidade_dias': 7},
+        ]}, format='json')
+        self.assertEqual(resposta.status_code, 200, resposta.data)
+        manejo.refresh_from_db()
+        self.assertEqual(manejo.quantidade_por_m2, Decimal('0.02'))
+        resposta = self.client.patch(url, {'insumos_padrao': []}, format='json')
+        self.assertEqual((resposta.status_code, resposta.data['insumos_padrao']), (200, []))
+        manejo.refresh_from_db()
+        self.assertFalse(manejo.ativo)
+
