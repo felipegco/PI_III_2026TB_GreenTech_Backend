@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
@@ -9,7 +9,7 @@ from alerta.models import Alerta
 from alerta.services import FAIXA_PADRAO, avaliar_leitura, montar_faixa, faixa_da_mesa, gerar_alertas
 from cultura.models import Cultura
 from estufa.models import Estufa
-from lotePlantio.models import LotePlantio
+from lotePlantio.fabricas import lote_de_teste
 from mesa.models import Mesa
 from registroClima.models import RegistroClima
 
@@ -26,10 +26,7 @@ class BaseAlertaTests(APITestCase):
             nome_cultura='Alface', tempo_medio_colheita=45,
             temperatura_minima=18, temperatura_maxima=26, umidade_minima=50, umidade_maxima=80, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3,
         )
-        LotePlantio.objects.create(
-            cultura_id=cultura, mesa_id=self.mesa, data_plantio=date.today(),
-            status=LotePlantio.StatusPlantio.ATIVO,
-        )
+        lote_de_teste(cultura, self.mesa)
 
     def leitura(self, minutos_atras=0, **valores):
         dados = {'temperatura': 22, 'umidade': 65, 'luminosidade': 30000, 'ventilacao': 30, 'umidade_solo': 60}

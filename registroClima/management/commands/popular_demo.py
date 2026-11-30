@@ -1,6 +1,7 @@
 import math
 import random
 from datetime import datetime, time, timedelta
+from decimal import Decimal
 
 from django.contrib.auth.models import Group, User
 from django.core.management.base import BaseCommand, CommandError
@@ -17,7 +18,9 @@ from funcionarios.models import Funcionario
 from auditoria.models import LogAuditoria
 from insumo import services as estoque
 from insumo.models import Insumo, InsumoComponente, MovimentacaoInsumo
-from lotePlantio.models import LotePlantio
+from auditoria import services as auditoria
+from lotePlantio import services as producao
+from lotePlantio.models import LotePlantio, ManejoExecucao
 from mesa.models import Mesa
 from configuracao.models import LocalizacaoPropriedade
 from configuracao.previsao import PrevisaoChuva
@@ -26,9 +29,7 @@ from registroClima.ia.servico import executar_decisao, registrar_decisao
 from registroClima.models import DecisaoIrrigacao, ModoIrrigacao, RegistroClima, RegistroIrrigacao
 from registroClima.simulacao import PREFIXO_SIMULADO
 
-AT, ES, BX, CO, PE = (LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio.EM_ESTOQUE,
-                      LotePlantio.StatusPlantio.ESTOQUE_BAIXO, LotePlantio.StatusPlantio.COLHIDO,
-                      LotePlantio.StatusPlantio.PERDIDO)
+AT, CO, PE = LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio.COLHIDO, LotePlantio.StatusPlantio.PERDIDO
 
 # nome, categoria, ciclo (dias), temp. mín./máx. (°C), umidade mín./máx. (%), espaçamento entre plantas e
 # entre linhas (cm), produtividade (kg/m²), perda padrão (%), unidade de venda, descrição
@@ -75,30 +76,30 @@ ESTUFAS = [
     ('Estufa C - Berçário', 'Mudas em bandejas', 40, [('C1', 15, True), ('C2', 15, True)]),
 ]
 
-# mesa, cultura, dias desde o plantio, status, quantidade, unidade
+# mesa, cultura, dias desde o plantio, área (m²). C2 (berçário) divide a mesa entre dois lotes.
 LOTES_EM_CULTIVO = [
-    ('A1', 'Alface Crespa', 46, AT, 140, 'UN'),
-    ('A2', 'Rúcula', 21, AT, 130, 'UN'),
-    ('A3', 'Alface Crespa', 25, AT, 145, 'UN'),
-    ('B1', 'Tomate Cereja', 67, AT, 120, 'UN'),
-    ('B2', 'Morango', 72, AT, 125, 'UN'),
-    ('B3', 'Pimentão', 44, AT, 110, 'UN'),
-    ('C1', 'Manjericão', 28, AT, 85, 'UN'),
-    ('C2', 'Alface Crespa', 8, ES, 6, 'BD'),
-    ('C2', 'Rúcula', 5, BX, 1, 'BD'),
+    ('A1', 'Alface Crespa', 46, 24),
+    ('A2', 'Rúcula', 21, 20),
+    ('A3', 'Alface Crespa', 25, 24),
+    ('B1', 'Tomate Cereja', 67, 28),
+    ('B2', 'Morango', 72, 24),
+    ('B3', 'Pimentão', 44, 28),
+    ('C1', 'Manjericão', 28, 12),
+    ('C2', 'Alface Crespa', 8, 9),
+    ('C2', 'Rúcula', 5, 5),
 ]
 
-# mesa, cultura, dias desde o plantio, dias desde a colheita, plantado, colhido, perdido
+# mesa, cultura, dias desde o plantio, dias desde a colheita, área (m²), fração do esperado que foi colhida
 LOTES_COLHIDOS = [
-    ('A1', 'Alface Crespa', 98, 52, 140, 132, 8),
-    ('A2', 'Rúcula', 62, 26, 130, 118, 12),
-    ('C1', 'Manjericão', 82, 31, 85, 80, 5),
-    ('A4', 'Alface Crespa', 51, 6, 150, 141, 9),
+    ('A1', 'Alface Crespa', 98, 52, 24, 0.94),
+    ('A2', 'Rúcula', 62, 26, 20, 0.90),
+    ('C1', 'Manjericão', 82, 31, 12, 0.93),
+    ('A4', 'Alface Crespa', 51, 6, 24, 0.95),
 ]
 
-# mesa, cultura, dias desde o plantio, dias desde a perda, quantidade, motivo
+# mesa, cultura, dias desde o plantio, dias desde a perda, área (m²), motivo
 LOTES_PERDIDOS = [
-    ('A3', 'Rúcula', 56, 40, 130, 'Infestação de pulgão detectada tarde; lote descartado.'),
+    ('A3', 'Rúcula', 56, 40, 20, 'Infestação de pulgão detectada tarde; lote descartado.'),
 ]
 
 # nome, tipo, unidade, estoque mínimo, fornecedor, dias até vencer, compras (dias atrás, quantidade),
@@ -154,9 +155,9 @@ class Command(BaseCommand):
         self.equipe = self._criar_equipe(opts['senha'])
         self.culturas = self._criar_culturas()
         self.mesas = self._criar_estrutura()
-        self._criar_lotes()
         self._criar_insumos()
         self._criar_fichas_tecnicas()
+        self._criar_lotes()
         leituras, irrigacoes, decisoes = self._criar_historico_clima(opts['dias'])
         # A demonstração mostra a IA no comando das válvulas, ligada pela gerente
         ModoIrrigacao.objects.update_or_create(pk=1, defaults={
@@ -175,7 +176,7 @@ class Command(BaseCommand):
                           + ', '.join(u for _, _, _, u, _ in EQUIPE if u))
 
     def _limpar(self):
-        for modelo in (LogAuditoria, Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, Colheita, Estoque, MovimentacaoInsumo,
+        for modelo in (LogAuditoria, Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, Colheita, Estoque, ManejoExecucao, MovimentacaoInsumo,
                        CulturaInsumoPadrao, InsumoComponente, Insumo, LotePlantio, Mesa, Estufa, Cultura):
             modelo.objects.all().delete()
         # Funcionários ligados a um login (como o do admin) continuam existindo
@@ -251,57 +252,42 @@ class Command(BaseCommand):
         a4.save()
         return mesas
 
-    def _entrada_estoque(self, lote, quando, motivo):
-        mov = Estoque.objects.create(
-            lote_id=lote, funcionario_id=self._funcionario(), tipo_movimentacao='Entrada',
-            quantidade=lote.quantidade, unidade=lote.unidade, motivo=motivo,
-            observacoes=f'Fornecedor: {lote.fornecedor}' if lote.fornecedor else None,
+    def _novo_lote(self, mesa, cultura, dias, area, status=AT):
+        """Lote histórico com a mesma estimativa do LoteService (a demonstração não baixa insumos do passado:
+        o consumo de 90 dias dos insumos já representa plantios e manejos)."""
+        cultura, plantio, area = self.culturas[cultura], self._dia(dias), Decimal(str(area))
+        estimativa = producao.estimar(cultura, area, plantio)
+        lote = LotePlantio.objects.create(
+            codigo=producao.gerar_codigo(cultura, plantio), cultura_id=cultura, mesa_id=self.mesas[mesa],
+            area_m2=area, data_plantio=plantio, data_prevista_colheita=estimativa.data_prevista,
+            quantidade_plantas_estimada=estimativa.plantas, expectativa_producao=estimativa.expectativa,
+            unidade_producao=estimativa.unidade, status=status,
         )
-        # data_movimentacao é auto_now_add: ajusta depois para a data real do plantio
-        Estoque.objects.filter(pk=mov.pk).update(data_movimentacao=quando)
+        if status == AT:  # manejos até hoje já feitos; a rotina diária segue daqui em diante
+            for item in cultura.insumos_padrao.filter(fase='MANUTENCAO'):
+                ManejoExecucao.objects.bulk_create(ManejoExecucao(lote=lote, item_padrao=item, data=dia)
+                                                   for dia in producao.datas_de_manejo(lote, item, self.hoje))
+        return lote
 
     def _criar_lotes(self):
-        for mesa, cultura, dias, status, quantidade, unidade in LOTES_EM_CULTIVO:
-            muda = status in (ES, BX)
-            lote = LotePlantio.objects.create(
-                cultura_id=self.culturas[cultura], mesa_id=self.mesas[mesa], data_plantio=self._dia(dias),
-                status=status, quantidade=quantidade, unidade=unidade,
-                fornecedor='Hidro Mudas Ltda' if muda else None,
-                validade=self._dia(-10) if muda else None,
-            )
-            motivo = 'Bandejas de mudas recebidas' if muda else 'Entrada Inicial de Lote'
-            self._entrada_estoque(lote, self._momento(dias, 8), motivo)
-
+        # Primeiro os encerrados: o aproveitamento histórico deles corrige a estimativa dos que estão em cultivo
         colhedores = ['rafael.souza', 'Diego Martins', 'rafael.souza', 'Diego Martins']
-        for (mesa, cultura, dias, dias_colheita, plantado, colhido, perdido), quem in zip(LOTES_COLHIDOS, colhedores):
-            lote = LotePlantio.objects.create(
-                cultura_id=self.culturas[cultura], mesa_id=self.mesas[mesa], data_plantio=self._dia(dias),
-                status=AT, quantidade=plantado, unidade='UN',
-            )
-            self._entrada_estoque(lote, self._momento(dias, 8), 'Entrada Inicial de Lote')
-            colheita = Colheita.objects.create(lote_id=lote, funcionario_id=self._funcionario(quem),
-                                               quantidade_colhida=colhido, quantidade_perda=perdido)
-            Colheita.objects.filter(pk=colheita.pk).update(data_colheita=self._dia(dias_colheita))
-            for tipo, quantidade, motivo in (('Saída', colhido, 'Baixa por Colheita'),
-                                             ('Perda', perdido, 'Descarte na Colheita')):
-                mov = Estoque.objects.create(lote_id=lote, funcionario_id=self._funcionario(quem),
-                                             tipo_movimentacao=tipo, quantidade=quantidade, unidade='UN',
-                                             motivo=motivo)
-                Estoque.objects.filter(pk=mov.pk).update(data_movimentacao=self._momento(dias_colheita, 9))
-            lote.status, lote.quantidade = CO, 0
-            lote.save()
+        for (mesa, cultura, dias, dias_colheita, area, fracao), quem in zip(LOTES_COLHIDOS, colhedores):
+            lote = self._novo_lote(mesa, cultura, dias, area, status=CO)
+            colhido = (lote.expectativa_producao * Decimal(str(fracao))).quantize(Decimal('1' if lote.unidade_producao == 'UN' else '0.1'))
+            Colheita.objects.create(lote_id=lote, funcionario_id=self._funcionario(quem),
+                                    data_colheita=self._dia(dias_colheita), quantidade_colhida=colhido,
+                                    quantidade_perda=max(lote.expectativa_producao - colhido, 0))
 
-        for mesa, cultura, dias, dias_perda, quantidade, motivo in LOTES_PERDIDOS:
-            lote = LotePlantio.objects.create(
-                cultura_id=self.culturas[cultura], mesa_id=self.mesas[mesa], data_plantio=self._dia(dias),
-                status=PE, quantidade=0, unidade='UN',
-            )
-            lote.quantidade = quantidade
-            self._entrada_estoque(lote, self._momento(dias, 8), 'Entrada Inicial de Lote')
-            mov = Estoque.objects.create(lote_id=lote, funcionario_id=self._funcionario('bruna.lima'),
-                                         tipo_movimentacao='Perda', quantidade=quantidade, unidade='UN',
-                                         motivo=motivo)
-            Estoque.objects.filter(pk=mov.pk).update(data_movimentacao=self._momento(dias_perda, 10))
+        for mesa, cultura, dias, dias_perda, area, motivo in LOTES_PERDIDOS:
+            lote = self._novo_lote(mesa, cultura, dias, area, status=PE)
+            auditoria.registrar(auditoria.Tipo.PERDA, self._funcionario('bruna.lima').usuario, lote,
+                                f'Perda total do lote {lote.codigo}: {motivo}', detalhes={'motivo': motivo},
+                                momento=self._momento(dias_perda, 10))
+
+        for mesa, cultura, dias, area in LOTES_EM_CULTIVO:
+            self._novo_lote(mesa, cultura, dias, area)
+        producao.marcar_prontos(self.hoje)
 
     def _movimentar_insumo(self, insumo, tipo, quantidade, quando, motivo, quem='rafael.souza'):
         """Pelo EstoqueService, como na tela: saldo, histórico e auditoria saem coerentes."""

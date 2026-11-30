@@ -16,7 +16,7 @@ class Mesa(models.Model):
     observacoes = models.TextField(blank=True, null=True)
 
     def lote_em_cultivo(self):
-        return self.lotes_plantio.filter(status='AT').order_by('-data_plantio', '-id').first()
+        return self.lotes_plantio.filter(status__in=('AT', 'PR')).order_by('-data_plantio', '-id').first()
 
     def __str__(self):
         return f"{self.identificacao} - {self.estufa.nome_setor}" if self.estufa else self.identificacao

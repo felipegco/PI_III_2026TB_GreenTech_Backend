@@ -1,5 +1,5 @@
 import random
-from datetime import date, timedelta
+from datetime import timedelta
 from io import StringIO
 
 from django.contrib.auth import get_user_model
@@ -10,7 +10,7 @@ from rest_framework.test import APITestCase
 
 from cultura.models import Cultura
 from estufa.models import Estufa
-from lotePlantio.models import LotePlantio
+from lotePlantio.fabricas import lote_de_teste
 from mesa.models import Mesa
 from registroClima.management.commands.simular_irrigacao import (
     decidir, estado_atual, gerar_registro, valvula_da_mesa,
@@ -120,10 +120,7 @@ class SimuladorLeiturasTests(APITestCase):
             nome_cultura='Alface', tempo_medio_colheita=45,
             temperatura_minima=18, temperatura_maxima=26, umidade_minima=50, umidade_maxima=80, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3,
         )
-        LotePlantio.objects.create(
-            cultura_id=cultura, mesa_id=self.mesa, data_plantio=date.today(),
-            status=LotePlantio.StatusPlantio.ATIVO,
-        )
+        lote_de_teste(cultura, self.mesa)
         self.assertEqual(faixa_da_mesa(self.mesa), self.faixa)
 
     def test_cenario_normal_fica_dentro_da_faixa(self):

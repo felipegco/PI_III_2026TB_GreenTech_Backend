@@ -1,193 +1,210 @@
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.test import TestCase
 from rest_framework.test import APITestCase
 
+from auditoria.models import LogAuditoria
 from colheita.models import Colheita
-from cultura.models import Cultura
-from estoque.models import Estoque
+from cultura.models import Cultura, CulturaInsumoPadrao
 from estufa.models import Estufa
 from funcionarios.models import Funcionario
-from lotePlantio.models import LotePlantio
+from insumo import services as estoque
+from insumo.models import Insumo, MovimentacaoInsumo
+from lotePlantio import services
+from lotePlantio.fabricas import lote_de_teste
+from lotePlantio.models import LotePlantio, ManejoExecucao
 from mesa.models import Mesa
 
 URL_LOTES = '/api/lotes/'
+Status = LotePlantio.StatusPlantio
+FICHA = {'tempo_medio_colheita': 45, 'temperatura_minima': 15, 'temperatura_maxima': 24, 'umidade_minima': 55,
+         'umidade_maxima': 85, 'espacamento_entre_plantas_cm': 25, 'espacamento_entre_linhas_cm': 25,
+         'produtividade_media_kg_m2': 3, 'fator_perda_padrao_pct': 10}
 
 
-class BaseLoteTests(APITestCase):
-
+class Base:
     def setUp(self):
-        Funcionario.objects.create(nome_completo='Primeiro Cadastrado', cpf='000.000.000-00')
-        usuario = get_user_model().objects.create_user(username='operador', password='x')
-        self.funcionario = Funcionario.objects.create(nome_completo='Operador', cpf='111.111.111-11', usuario=usuario)
-        self.client.force_authenticate(usuario)
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='NFT', area_m2=300)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', area_m2=100)
-        self.alface = Cultura.objects.create(nome_cultura='Alface', tempo_medio_colheita=45,
-                                             temperatura_minima=15, temperatura_maxima=24, umidade_minima=55, umidade_maxima=85, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
+        self.gestor = get_user_model().objects.create_user('gestor', password='x')
+        self.gestor.groups.add(Group.objects.get_or_create(name='gerente')[0])
+        Funcionario.objects.create(nome_completo='Gestora', cpf='1', usuario=self.gestor)
+        self.estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='NFT', area_m2=100)
+        self.mesa = Mesa.objects.create(estufa=self.estufa, identificacao='A1', area_m2=20)
+        self.alface = Cultura.objects.create(nome_cultura='Alface', **FICHA)
+        self.espuma = Insumo.objects.create(nome='Espuma', unidade='placa')
+        self.adubo = Insumo.objects.create(nome='Adubo', unidade='kg')
+        estoque.registrar_entrada(self.espuma, 10, usuario=self.gestor)
+        estoque.registrar_entrada(self.adubo, 1, usuario=self.gestor)
+        CulturaInsumoPadrao.objects.create(cultura=self.alface, insumo=self.espuma, quantidade_por_m2='0.1',
+                                           fase='PLANTIO')
+        CulturaInsumoPadrao.objects.create(cultura=self.alface, insumo=self.adubo, quantidade_por_m2='0.01',
+                                           fase='MANUTENCAO', periodicidade_dias=7)
 
-    def plantar(self, **extra):
-        dados = {'cultura_id': self.alface.pk, 'mesa_id': self.mesa.pk, 'data_plantio': str(date.today()),
-                 'quantidade': 80, 'unidade': 'UN', **extra}
-        return self.client.post(URL_LOTES, dados, format='json')
+    def plantar(self, area='10', mesa=None, data=None):
+        return services.criar_lote(cultura=self.alface, mesa=mesa or self.mesa, area_m2=area,
+                                   data_plantio=data or date.today(), usuario=self.gestor)
 
 
-class PlantioTests(BaseLoteTests):
+class EstimativaTests(Base, TestCase):
+    def test_estimativa_pela_ficha(self):
+        estimativa = services.estimar(self.alface, Decimal('10'), date(2026, 11, 1))
+        self.assertEqual((estimativa.plantas, estimativa.expectativa, estimativa.unidade), (160, Decimal('30'), 'KG'))
+        self.assertEqual(estimativa.data_prevista, date(2026, 12, 16))
+        # Sem histórico, desconta a perda padrão da ficha (10%)
+        self.assertEqual((estimativa.origem_aproveitamento, estimativa.expectativa_ajustada), ('ficha', Decimal('27')))
 
-    def test_plantio_sempre_comeca_em_cultivo_e_registra_entrada_de_quem_plantou(self):
-        resp = self.plantar(status='ES')
-        self.assertEqual(resp.status_code, 201)
-        self.assertEqual(resp.data['status'], 'AT')
-        entrada = Estoque.objects.get()
-        self.assertEqual((entrada.tipo_movimentacao, entrada.funcionario_id), ('Entrada', self.funcionario))
+    def test_cultura_vendida_por_unidade_espera_uma_por_planta(self):
+        self.alface.unidade_base = Cultura.UnidadeBase.UN
+        self.assertEqual(services.estimar(self.alface, Decimal('2'), date.today()).expectativa, 32)
 
-    def test_mesa_fica_ocupada_e_nao_aceita_segundo_plantio(self):
-        self.plantar()
-        self.assertEqual(self.client.get(f'/api/mesa/{self.mesa.pk}/').data['status_mesa'], 'ocupada')
-        resp = self.plantar()
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn('já tem o lote', str(resp.data['mesa_id']))
+    def test_aproveitamento_aprende_com_as_colheitas(self):
+        for colhido in ('24', '27'):  # esperado 30 em cada: aproveitamento de 85%
+            lote = lote_de_teste(self.alface, self.mesa, area_m2='10', status=Status.COLHIDO)
+            Colheita.objects.create(lote_id=lote, quantidade_colhida=colhido)
+        estimativa = services.estimar(self.alface, Decimal('10'), date.today())
+        self.assertEqual((estimativa.origem_aproveitamento, estimativa.lotes_no_historico), ('historico', 2))
+        self.assertEqual(estimativa.expectativa_ajustada, Decimal('25.5'))
 
-    def test_plantio_respeita_manutencao_e_mesa_sem_estufa(self):
+    def test_codigo_sequencial_por_cultura_e_ano(self):
+        rucula = Cultura.objects.create(nome_cultura='Rúcula', **FICHA)
+        self.assertEqual(services.gerar_codigo(rucula, date(2026, 5, 1)), 'RUC-2026-0001')
+        lote_de_teste(self.alface, self.mesa, data_plantio=date(2026, 5, 1))
+        self.assertEqual(services.gerar_codigo(self.alface, date(2026, 6, 1)), 'ALF-2026-0002')
+
+
+class PlantioTests(Base, TestCase):
+    def test_plantio_baixa_insumos_e_audita(self):
+        lote = self.plantar('10')
+        self.assertEqual((lote.quantidade_plantas_estimada, lote.expectativa_producao), (160, Decimal('30')))
+        baixa = MovimentacaoInsumo.objects.get(tipo_movimentacao='SAIDA_PLANTIO')
+        self.assertEqual((baixa.insumo_id, baixa.quantidade, baixa.origem_tipo, baixa.origem_id),
+                         (self.espuma, Decimal('-1'), 'lote', lote.pk))
+        log = LogAuditoria.objects.get(tipo='PLANTIO')
+        self.assertEqual((log.usuario, log.entidade_id), (self.gestor, lote.pk))
+
+    def test_area_da_mesa_e_compartilhada_ate_o_limite(self):
+        self.plantar('12')
+        self.plantar('8')  # 12 + 8 = 20 m², a mesa inteira
+        with self.assertRaisesMessage(estoque.RegraDeNegocio, 'tem 0 m² livres'):
+            self.plantar('1')
+        self.assertEqual(services.area_disponivel(self.mesa), 0)
+
+    def test_falta_de_insumo_cancela_o_plantio_inteiro(self):
+        estoque.registrar_saida(self.espuma, '9.5', usuario=self.gestor, motivo='uso')
+        with self.assertRaisesMessage(estoque.RegraDeNegocio, 'falta 0,5 placa de Espuma'):
+            self.plantar('10')  # pede 0,1 × 10 = 1 placa, há 0,5
+        self.assertFalse(LotePlantio.objects.exists())
+        self.assertFalse(MovimentacaoInsumo.objects.filter(tipo_movimentacao='SAIDA_PLANTIO').exists())
+
+    def test_mesa_sem_estufa_ou_em_manutencao(self):
+        avulsa = Mesa.objects.create(estufa=None, identificacao='X', area_m2=5)
+        with self.assertRaisesMessage(estoque.RegraDeNegocio, 'fique em uma estufa'):
+            self.plantar('1', mesa=avulsa)
         self.mesa.status_mesa = Mesa.Status.MANUTENCAO
         self.mesa.save()
-        self.assertEqual(self.plantar().status_code, 400)
-        avulsa = Mesa.objects.create(estufa=None, identificacao='NF-AUTO')
-        self.assertEqual(self.plantar(mesa_id=avulsa.pk).status_code, 400)
+        with self.assertRaisesMessage(estoque.RegraDeNegocio, 'em manutenção'):
+            self.plantar('1')
 
-    def test_nao_planta_cultura_com_cadastro_incompleto(self):
-        incompleta = Cultura.objects.create(nome_cultura='Item da NF', tempo_medio_colheita=0,
-                                            temperatura_minima=0, temperatura_maxima=0, umidade_minima=0, umidade_maxima=15, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
-        resp = self.plantar(cultura_id=incompleta.pk)
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn('Complete o cadastro', str(resp.data['cultura_id']))
-
-    def test_status_e_saldo_nao_mudam_por_edicao_direta(self):
-        lote_id = self.plantar().data['id']
-        self.client.patch(f'{URL_LOTES}{lote_id}/', {'status': 'CO'}, format='json')
-        self.assertEqual(LotePlantio.objects.get().status, 'AT')
-        self.assertEqual(self.client.patch(f'{URL_LOTES}{lote_id}/', {'quantidade': 5}, format='json').status_code, 400)
-
-    def test_mesa_com_plantio_nao_entra_em_manutencao(self):
-        self.plantar()
-        resp = self.client.patch(f'/api/mesa/{self.mesa.pk}/', {'status_mesa': 'manutencao'}, format='json')
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(self.client.patch(f'/api/mesa/{self.mesa.pk}/', {'status_mesa': 'ocupada'},
-                                           format='json').status_code, 400)
+    def test_previa_nao_grava_e_explica_o_problema(self):
+        previa = services.previa(self.alface, self.mesa, '30', date.today())
+        self.assertFalse(previa['pode_plantar'])
+        self.assertTrue(any('20 m² livres' in p for p in previa['problemas']))
+        self.assertEqual(previa['insumos'][0]['quantidade'], Decimal('3'))
+        self.assertFalse(LotePlantio.objects.exists())
+        self.assertEqual(MovimentacaoInsumo.objects.filter(tipo_movimentacao='SAIDA_PLANTIO').count(), 0)
 
 
-class PerdaTests(BaseLoteTests):
+class RotinaDiariaTests(Base, TestCase):
+    def test_manejo_vencido_baixa_uma_vez_so(self):
+        lote = self.plantar('10', data=date.today() - timedelta(days=15))  # vencidos: dia 7 e dia 14
+        primeira = services.rotina_diaria()
+        segunda = services.rotina_diaria()
+        self.assertEqual((len(primeira['feitas']), len(segunda['feitas'])), (2, 0))
+        self.assertEqual(ManejoExecucao.objects.filter(lote=lote).count(), 2)
+        self.adubo.refresh_from_db()
+        self.assertEqual(self.adubo.quantidade_atual, Decimal('0.8'))  # 2 × 0,01 × 10
 
-    def test_perda_parcial_mantem_o_lote_e_perda_total_encerra(self):
-        lote_id = self.plantar().data['id']
-        url = f'{URL_LOTES}{lote_id}/registrar_perda/'
-        resp = self.client.post(url, {'quantidade': 30, 'motivo': 'Pulgão'}, format='json')
-        self.assertEqual((resp.status_code, resp.data['status'], resp.data['quantidade']), (200, 'AT', 50))
-        resp = self.client.post(url, {'motivo': 'Lote condenado'}, format='json')
-        self.assertEqual((resp.data['status'], resp.data['quantidade']), ('PE', 0))
-        self.assertEqual(Estoque.objects.filter(tipo_movimentacao='Perda').count(), 2)
-        # Mesa liberada para novo plantio
-        self.assertEqual(self.plantar().status_code, 201)
+    def test_sem_saldo_o_manejo_fica_pendente(self):
+        estoque.registrar_saida(self.adubo, 1, usuario=self.gestor, tipo=estoque.Tipo.SAIDA_PLANTIO)
+        self.plantar('10', data=date.today() - timedelta(days=8))
+        resultado = services.rotina_diaria()
+        self.assertEqual((len(resultado['feitas']), len(resultado['pendentes'])), (0, 1))
+        self.assertFalse(ManejoExecucao.objects.exists())
 
-    def test_perda_exige_motivo_e_saldo(self):
-        lote_id = self.plantar().data['id']
-        url = f'{URL_LOTES}{lote_id}/registrar_perda/'
-        self.assertEqual(self.client.post(url, {'quantidade': 10}, format='json').status_code, 400)
-        self.assertEqual(self.client.post(url, {'quantidade': 81, 'motivo': 'x'}, format='json').status_code, 400)
-
-
-class ColheitaTests(BaseLoteTests):
-
-    def colher(self, lote_id, colhido, perda=0):
-        return self.client.post('/api/colheita/', {'lote_id': lote_id, 'quantidade_colhida': colhido,
-                                                   'quantidade_perda': perda}, format='json')
-
-    def test_colheita_encerra_lote_e_registra_sobra_como_perda(self):
-        lote_id = self.plantar().data['id']
-        self.assertEqual(self.colher(lote_id, 70, 4).status_code, 201)
-        lote = LotePlantio.objects.get()
-        self.assertEqual((lote.status, lote.quantidade), ('CO', 0))
-        baixas = {(m.tipo_movimentacao, m.quantidade) for m in Estoque.objects.exclude(tipo_movimentacao='Entrada')}
-        self.assertEqual(baixas, {('Saída', 70), ('Perda', 4), ('Perda', 6)})
-        colheita = Colheita.objects.get()
-        self.assertEqual((colheita.funcionario_id, colheita.quantidade_perda), (self.funcionario, 10))
-        self.assertEqual(self.client.get(f'/api/mesa/{self.mesa.pk}/').data['status_mesa'], 'livre')
-
-    def test_colheita_recusa_lote_encerrado_ou_acima_do_saldo(self):
-        lote_id = self.plantar().data['id']
-        self.assertEqual(self.colher(lote_id, 79, 2).status_code, 400)
-        self.assertEqual(self.colher(lote_id, 0).status_code, 400)
-        self.colher(lote_id, 80)
-        self.assertEqual(self.colher(lote_id, 1).status_code, 400)
-        self.assertEqual(Colheita.objects.count(), 1)
-
-    def test_lote_encerrado_nao_recebe_movimentacao_de_estoque(self):
-        lote_id = self.plantar().data['id']
-        self.colher(lote_id, 80)
-        resp = self.client.post('/api/estoque/', {'lote_id': lote_id, 'tipo_movimentacao': 'Entrada',
-                                                  'quantidade': 5, 'unidade': 'UN'}, format='json')
-        self.assertEqual(resp.status_code, 400)
+    def test_lote_na_data_prevista_fica_pronto(self):
+        lote = self.plantar('5', data=date.today() - timedelta(days=45))
+        self.assertEqual(services.rotina_diaria()['prontos'], [lote.codigo])
+        lote.refresh_from_db()
+        self.assertEqual(lote.status, Status.PRONTO)
 
 
-class CulturaTests(BaseLoteTests):
-
-    def test_cultura_valida_faixa_e_ciclo(self):
-        base = {'nome_cultura': 'Rúcula', 'tempo_medio_colheita': 35, 'temperatura_minima': 25,
-                'temperatura_maxima': 15, 'umidade_minima': 55, 'umidade_maxima': 85,
-                'espacamento_entre_plantas_cm': 25, 'espacamento_entre_linhas_cm': 25, 'produtividade_media_kg_m2': 3}
-        self.assertEqual(self.client.post('/api/cultura/', base, format='json').status_code, 400)
-        base.update(temperatura_minima=15, temperatura_maxima=25, tempo_medio_colheita=0)
-        self.assertEqual(self.client.post('/api/cultura/', base, format='json').status_code, 400)
-
-
-class TransplanteTests(BaseLoteTests):
-
+class RotasProducaoTests(Base, APITestCase):
     def setUp(self):
         super().setUp()
-        bercario = Mesa.objects.create(estufa=self.mesa.estufa, identificacao='C2', area_m2=50)
-        self.mudas = LotePlantio.objects.create(cultura_id=self.alface, mesa_id=bercario, data_plantio=date.today(),
-                                                status='ES', quantidade=6, unidade='BD')
+        self.client.force_authenticate(self.gestor)
 
-    def test_transplante_baixa_as_mudas_do_estoque(self):
-        resp = self.plantar(lote_origem=self.mudas.pk, quantidade_origem=4)
-        self.assertEqual(resp.status_code, 201)
-        self.mudas.refresh_from_db()
-        self.assertEqual((self.mudas.quantidade, self.mudas.status), (2, 'ES'))
-        self.assertEqual(resp.data['fornecedor'], f'Transplante do lote #{self.mudas.pk} (C2)')
-        saida = Estoque.objects.get(lote_id=self.mudas)
-        self.assertEqual((saida.tipo_movimentacao, saida.quantidade), ('Saída', 4))
+    def test_plantar_pela_api_e_ver_historico(self):
+        resposta = self.client.post(URL_LOTES, {'cultura_id': self.alface.pk, 'mesa_id': self.mesa.pk,
+                                                'area_m2': '10'}, format='json')
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.assertEqual((resposta.data['codigo'], resposta.data['dias_restantes'], resposta.data['expectativa_ajustada']),
+                         (f'ALF-{date.today().year}-0001', 45, Decimal('27')))
+        historico = self.client.get(f'{URL_LOTES}{resposta.data["id"]}/historico/').data
+        self.assertEqual({e['tipo'] for e in historico}, {'PLANTIO', 'SAIDA_PLANTIO'})
 
-    def test_usar_todas_as_mudas_marca_estoque_baixo(self):
-        self.plantar(lote_origem=self.mudas.pk, quantidade_origem=6)
-        self.mudas.refresh_from_db()
-        self.assertEqual((self.mudas.quantidade, self.mudas.status), (0, 'BX'))
+    def test_previa_pela_api(self):
+        resposta = self.client.post('/api/producao/preview/', {'cultura_id': self.alface.pk,
+                                                                'mesa_id': self.mesa.pk, 'area_m2': '4'})
+        self.assertEqual(resposta.status_code, 200)
+        self.assertTrue(resposta.data['pode_plantar'])
+        self.assertEqual(resposta.data['estimativa']['plantas'], 64)
 
-    def test_transplante_valida_saldo_cultura_e_quantidade(self):
-        self.assertEqual(self.plantar(lote_origem=self.mudas.pk, quantidade_origem=7).status_code, 400)
-        self.assertEqual(self.plantar(lote_origem=self.mudas.pk).status_code, 400)
-        rucula = Cultura.objects.create(nome_cultura='Rúcula', tempo_medio_colheita=35,
-                                        temperatura_minima=15, temperatura_maxima=25, umidade_minima=55, umidade_maxima=85, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
-        self.assertEqual(self.plantar(cultura_id=rucula.pk, lote_origem=self.mudas.pk,
-                                      quantidade_origem=1).status_code, 400)
-        self.assertFalse(LotePlantio.objects.filter(status='AT').exists())
+    def test_cancelar_plantio_estorna_as_baixas(self):
+        lote = self.plantar('10')
+        self.assertEqual(self.client.delete(f'{URL_LOTES}{lote.pk}/').status_code, 204)
+        self.espuma.refresh_from_db()
+        self.assertEqual(self.espuma.quantidade_atual, 10)
+        self.assertFalse(LotePlantio.objects.exists())
 
+    def test_so_observacao_e_editavel(self):
+        lote = self.plantar('10')
+        self.client.patch(f'{URL_LOTES}{lote.pk}/', {'area_m2': '1', 'status': 'CO', 'observacoes': 'Ok'},
+                          format='json')
+        lote.refresh_from_db()
+        self.assertEqual((lote.area_m2, lote.status, lote.observacoes), (Decimal('10'), Status.ATIVO, 'Ok'))
 
-class ExclusaoTests(BaseLoteTests):
+    def test_colheita_informa_so_o_total_e_calcula_a_perda(self):
+        lote = self.plantar('10')  # esperado 30 kg
+        resposta = self.client.post('/api/colheita/', {'lote_id': lote.pk, 'quantidade_colhida': '26.5'})
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.assertEqual(Decimal(resposta.data['quantidade_perda']), Decimal('3.5'))
+        lote.refresh_from_db()
+        self.assertEqual(lote.status, Status.COLHIDO)
+        self.assertEqual(self.client.post('/api/colheita/', {'lote_id': lote.pk, 'quantidade_colhida': 1}).status_code, 400)
+        self.assertTrue(LogAuditoria.objects.filter(tipo='COLHEITA', detalhes__perda='3.500').exists())
 
-    def setUp(self):
-        super().setUp()
-        self.client.force_authenticate(get_user_model().objects.create_superuser(username='admin', password='x'))
+    def test_perda_total(self):
+        lote = self.plantar('10')
+        resposta = self.client.post(f'{URL_LOTES}{lote.pk}/registrar_perda/', {'motivo': 'Granizo'})
+        self.assertEqual((resposta.status_code, resposta.data['status']), (200, Status.PERDIDO))
+        self.assertEqual(services.area_disponivel(self.mesa), 20)
 
-    def test_so_exclui_lote_sem_historico(self):
-        lote_id = self.plantar().data['id']
-        self.client.post('/api/colheita/', {'lote_id': lote_id, 'quantidade_colhida': 80}, format='json')
-        self.assertEqual(self.client.delete(f'{URL_LOTES}{lote_id}/').status_code, 400)
-        novo = self.plantar().data['id']
-        self.assertEqual(self.client.delete(f'{URL_LOTES}{novo}/').status_code, 204)
+    def test_filtros_e_ordem(self):
+        self.plantar('5', data=date.today() - timedelta(days=30))
+        recente = self.plantar('5')
+        codigos = [lote['codigo'] for lote in self.client.get(URL_LOTES, {'ordering': '-plantio'}).data]
+        self.assertEqual(codigos[0], recente.codigo)
+        filtrado = self.client.get(URL_LOTES, {'plantio_de': date.today().isoformat()}).data
+        self.assertEqual([lote['codigo'] for lote in filtrado], [recente.codigo])
 
-    def test_cultura_com_lotes_nao_e_excluida(self):
-        self.plantar()
-        self.assertEqual(self.client.delete(f'/api/cultura/{self.alface.pk}/').status_code, 400)
-        vazia = Cultura.objects.create(nome_cultura='Teste', tempo_medio_colheita=10,
-                                       temperatura_minima=10, temperatura_maxima=20, umidade_minima=45, umidade_maxima=75, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
-        self.assertEqual(self.client.delete(f'/api/cultura/{vazia.pk}/').status_code, 204)
+    def test_resumo_e_capacidade(self):
+        self.plantar('5', data=date.today() - timedelta(days=40))  # colhe em 5 dias
+        Mesa.objects.create(estufa=self.estufa, identificacao='A2', area_m2=30)
+        resumo = self.client.get('/api/producao/resumo/').data
+        self.assertEqual((resumo['area_total_m2'], resumo['area_ocupada_m2'], resumo['area_livre_m2']),
+                         (Decimal('50'), Decimal('5'), Decimal('45')))
+        self.assertEqual(resumo['previsao_colheita']['7']['KG'], Decimal('13.5'))  # 15 kg × 90%
+        capacidade = self.client.get('/api/estrutura/capacidade/').data[0]
+        self.assertEqual((capacidade['percentual_ocupacao'], capacidade['mesas'][0]['area_livre']), (10, Decimal('15')))

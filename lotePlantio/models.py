@@ -5,40 +5,52 @@ from mesa.models import Mesa
 
 
 class LotePlantio(models.Model):
+    """Lote de produção (na tela: "Produção"): uma área de uma mesa plantada com uma cultura.
 
-    cultura_id = models.ForeignKey(Cultura, on_delete=models.CASCADE, related_name='lotes_plantio')
-    mesa_id = models.ForeignKey(Mesa, on_delete=models.CASCADE, related_name='lotes_plantio')
-    data_plantio = models.DateField()
+    Plantas, produção esperada e data prevista vêm do LoteService (lotePlantio/services.py) a partir da
+    ficha técnica; o status muda só por ação: rotina diária (pronto), colheita ou perda.
+    """
 
     class StatusPlantio(models.TextChoices):
-        EM_ESTOQUE = 'ES', 'Em Estoque'
-        ESTOQUE_BAIXO = 'BX', 'Estoque Baixo'
-        DISPONIVEL = 'DI', 'Disponível'
         ATIVO = 'AT', 'Em cultivo'
+        PRONTO = 'PR', 'Pronto para colher'
         COLHIDO = 'CO', 'Colhido'
         PERDIDO = 'PE', 'Perdido'
 
-    status = models.CharField(max_length=2, choices=StatusPlantio.choices, default=StatusPlantio.DISPONIVEL)
-
-    quantidade = models.FloatField(default=0.0)
-    unidade = models.CharField(max_length=20, blank=True, null=True)
-    fornecedor = models.CharField(max_length=150, blank=True, null=True)
-    validade = models.DateField(blank=True, null=True)
-
+    codigo = models.CharField(max_length=20, unique=True)
+    cultura_id = models.ForeignKey(Cultura, on_delete=models.PROTECT, related_name='lotes_plantio')
+    mesa_id = models.ForeignKey(Mesa, on_delete=models.PROTECT, related_name='lotes_plantio')
+    area_m2 = models.DecimalField(max_digits=8, decimal_places=2)
+    data_plantio = models.DateField(db_index=True)
+    data_prevista_colheita = models.DateField(db_index=True)
+    quantidade_plantas_estimada = models.PositiveIntegerField()
+    # Na unidade de venda da cultura (kg ou unidade), pela ficha técnica: o "esperado" da colheita
+    expectativa_producao = models.DecimalField(max_digits=12, decimal_places=3)
+    unidade_producao = models.CharField(max_length=2, choices=Cultura.UnidadeBase.choices)
+    status = models.CharField(max_length=2, choices=StatusPlantio.choices, default=StatusPlantio.ATIVO,
+                              db_index=True)
+    observacoes = models.TextField(blank=True, default='')
 
     class Meta:
         db_table = 'lote_plantio'
+        ordering = ['data_prevista_colheita', 'id']
 
     def __str__(self):
-        return f"Lote {self.id} - {self.cultura_id}"
+        return f'{self.codigo} - {self.cultura_id}'
 
 
-# Plantio ocupando a mesa. Só muda por ação: colheita (CO) ou registro de perda (PE)
-STATUS_EM_CULTIVO = [LotePlantio.StatusPlantio.ATIVO]
+class ManejoExecucao(models.Model):
+    """Uma aplicação de manejo já baixada: garante que a rotina diária não baixe duas vezes."""
+    lote = models.ForeignKey(LotePlantio, on_delete=models.CASCADE, related_name='manejos')
+    item_padrao = models.ForeignKey('cultura.CulturaInsumoPadrao', on_delete=models.PROTECT, related_name='execucoes')
+    data = models.DateField()
+    executado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'manejo_execucao'
+        constraints = [models.UniqueConstraint(fields=['lote', 'item_padrao', 'data'], name='manejo_unico_por_dia')]
+
+
+# Ocupando área da mesa (entra na conta de capacidade e nos limites dos alertas)
+STATUS_EM_CULTIVO = [LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio.PRONTO]
 STATUS_ENCERRADOS = [LotePlantio.StatusPlantio.COLHIDO, LotePlantio.StatusPlantio.PERDIDO]
-# Mudas/produto guardados (entrada por nota fiscal), sem ciclo de plantio
-STATUS_EM_ESTOQUE = [
-    LotePlantio.StatusPlantio.EM_ESTOQUE,
-    LotePlantio.StatusPlantio.ESTOQUE_BAIXO,
-    LotePlantio.StatusPlantio.DISPONIVEL,
-]

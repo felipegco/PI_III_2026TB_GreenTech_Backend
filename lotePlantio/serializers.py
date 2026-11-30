@@ -1,76 +1,68 @@
+from datetime import date
+from decimal import Decimal
+
+from django.utils import timezone
 from rest_framework import serializers
 
+from cultura.models import Cultura
 from mesa.models import Mesa
-from .models import LotePlantio, STATUS_EM_CULTIVO, STATUS_EM_ESTOQUE
-
-
-def cultura_configurada(cultura):
-    """Cultura criada pela nota fiscal vem com faixa e ciclo zerados até alguém completar o cadastro."""
-    return cultura.tempo_medio_colheita > 0 and cultura.temperatura_minima < cultura.temperatura_maxima
+from .models import LotePlantio
 
 
 class LotePlantioSerializer(serializers.ModelSerializer):
+    """Leitura do lote de produção, com os campos calculados que a tela usa."""
+    cultura_nome = serializers.CharField(source='cultura_id.nome_cultura', read_only=True)
+    categoria = serializers.CharField(source='cultura_id.categoria', read_only=True)
+    mesa = serializers.CharField(source='mesa_id.identificacao', read_only=True)
+    estufa_id = serializers.IntegerField(source='mesa_id.estufa_id', read_only=True)
+    estufa_nome = serializers.CharField(source='mesa_id.estufa.nome_setor', read_only=True, default=None)
     status_nome = serializers.CharField(source='get_status_display', read_only=True)
-    # Transplante: mudas saem de um lote em estoque (ex.: bandejas do berçário) ao plantar
-    lote_origem = serializers.PrimaryKeyRelatedField(
-        queryset=LotePlantio.objects.all(), write_only=True, required=False, allow_null=True,
-    )
-    quantidade_origem = serializers.FloatField(write_only=True, required=False, min_value=0.01)
+    ciclo_dias = serializers.IntegerField(source='cultura_id.tempo_medio_colheita', read_only=True)
+    dias_restantes = serializers.SerializerMethodField()
+    percentual_ciclo = serializers.SerializerMethodField()
+    expectativa_ajustada = serializers.SerializerMethodField()
 
     class Meta:
         model = LotePlantio
-        fields = '__all__'
-        # Status só muda por ação (colheita ou registro de perda) e o saldo só por movimentação de estoque
-        read_only_fields = ['status']
+        fields = ['id', 'codigo', 'cultura_id', 'cultura_nome', 'categoria', 'mesa_id', 'mesa', 'estufa_id',
+                  'estufa_nome', 'area_m2', 'data_plantio', 'data_prevista_colheita', 'ciclo_dias', 'dias_restantes',
+                  'percentual_ciclo', 'quantidade_plantas_estimada', 'expectativa_producao', 'expectativa_ajustada',
+                  'unidade_producao', 'status', 'status_nome', 'observacoes']
+        read_only_fields = [c for c in fields if c != 'observacoes']
 
-    def validate_quantidade(self, value):
-        if self.instance is None and value <= 0:
-            raise serializers.ValidationError('Informe quantas plantas/unidades foram plantadas.')
-        if self.instance is not None and value != self.instance.quantidade:
-            raise serializers.ValidationError('O saldo do lote muda só por movimentação de estoque ou colheita.')
-        return value
+    def _hoje(self):
+        return self.context.get('hoje') or timezone.localdate()
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        if self.instance is not None:
-            for campo in ('mesa_id', 'cultura_id'):
-                if campo in attrs and attrs[campo] != getattr(self.instance, campo):
-                    raise serializers.ValidationError({campo: 'Mesa e cultura não mudam depois do plantio.'})
-            return attrs
+    def get_dias_restantes(self, lote):
+        return (lote.data_prevista_colheita - self._hoje()).days
 
-        mesa, cultura = attrs['mesa_id'], attrs['cultura_id']
-        if mesa.estufa is None:
-            raise serializers.ValidationError({'mesa_id': 'Escolha uma mesa que fique em uma estufa.'})
-        if mesa.status_mesa == Mesa.Status.MANUTENCAO:
-            raise serializers.ValidationError({'mesa_id': f'A mesa {mesa.identificacao} está em manutenção.'})
-        ocupante = mesa.lotes_plantio.filter(status__in=STATUS_EM_CULTIVO).first()
-        if ocupante:
-            raise serializers.ValidationError({
-                'mesa_id': f'A mesa {mesa.identificacao} já tem o lote #{ocupante.id} '
-                           f'({ocupante.cultura_id}) em cultivo. Colha ou registre a perda antes de replantar.'
-            })
-        if not cultura_configurada(cultura):
-            raise serializers.ValidationError({
-                'cultura_id': f'Complete o cadastro de "{cultura}" (ciclo e faixa de temperatura) antes de plantar.'
-            })
+    def get_percentual_ciclo(self, lote):
+        total = (lote.data_prevista_colheita - lote.data_plantio).days or 1
+        decorrido = (self._hoje() - lote.data_plantio).days
+        return max(0, min(100, round(decorrido * 100 / total)))
 
-        origem = attrs.get('lote_origem')
-        if origem is not None:
-            if origem.status not in STATUS_EM_ESTOQUE:
-                raise serializers.ValidationError({'lote_origem': 'As mudas precisam vir de um lote em estoque.'})
-            if origem.cultura_id_id != cultura.pk:
-                raise serializers.ValidationError({'lote_origem': f'O lote #{origem.id} é de {origem.cultura_id}, não de {cultura}.'})
-            usada = attrs.get('quantidade_origem')
-            if not usada:
-                raise serializers.ValidationError({'quantidade_origem': 'Informe quanto foi retirado do estoque de mudas.'})
-            if usada > origem.quantidade:
-                raise serializers.ValidationError({
-                    'quantidade_origem': f'O lote #{origem.id} tem só {origem.quantidade:g} {origem.unidade or "unidades"}.'
-                })
-        return attrs
+    def get_expectativa_ajustada(self, lote):
+        # Fator por cultura calculado uma vez na view (evita uma consulta por lote)
+        fator = self.context.get('aproveitamento', {}).get(lote.cultura_id_id)
+        if fator is None:
+            return None
+        casas = Decimal('1') if lote.unidade_producao == 'UN' else Decimal('0.001')
+        return (lote.expectativa_producao * fator).quantize(casas)
+
+
+class PlantioSerializer(serializers.Serializer):
+    """Entrada do plantio e da prévia."""
+    cultura_id = serializers.PrimaryKeyRelatedField(queryset=Cultura.objects.all())
+    mesa_id = serializers.PrimaryKeyRelatedField(queryset=Mesa.objects.select_related('estufa'))
+    area_m2 = serializers.DecimalField(max_digits=8, decimal_places=2)
+    data_plantio = serializers.DateField(default=date.today)
+    observacoes = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def validate_data_plantio(self, valor):
+        if valor > timezone.localdate():
+            raise serializers.ValidationError('O plantio não pode ser numa data futura.')
+        return valor
 
 
 class RegistrarPerdaSerializer(serializers.Serializer):
-    # Sem quantidade, a perda é do lote inteiro
-    quantidade = serializers.FloatField(required=False, min_value=0.01)
     motivo = serializers.CharField(max_length=500)

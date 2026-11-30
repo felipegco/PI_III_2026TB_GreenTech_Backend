@@ -1,106 +1,208 @@
-from rest_framework import viewsets, status
+from datetime import datetime, time, timedelta
+
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db import transaction
+from rest_framework.views import APIView
 
-from estoque.models import Estoque
-from funcionarios.models import Funcionario
+from auditoria import services as auditoria
+from auditoria.models import LogAuditoria
+from colheita.models import Colheita
+from cultura.models import Cultura
+from estufa.models import Estufa
 from funcionarios.permissoes import eh_gestor
-from .models import LotePlantio, STATUS_EM_CULTIVO, STATUS_EM_ESTOQUE
-from .serializers import LotePlantioSerializer, RegistrarPerdaSerializer
+from GrennTech_backend.regras import RegraDeNegocio
+from insumo import services as estoque
+from insumo.models import MovimentacaoInsumo
+from . import services
+from .models import STATUS_EM_CULTIVO, LotePlantio
+from .serializers import LotePlantioSerializer, PlantioSerializer, RegistrarPerdaSerializer
 
-class LotePlantioViewSet(viewsets.ModelViewSet):
-    queryset = LotePlantio.objects.all().order_by('-id')
+Status = LotePlantio.StatusPlantio
+ORDENACOES = {'plantio': 'data_plantio', '-plantio': '-data_plantio', 'colheita': 'data_prevista_colheita',
+              '-colheita': '-data_prevista_colheita', 'area': 'area_m2', '-area': '-area_m2'}
+# Pronto há mais que isso sem colheita conta como atrasado
+DIAS_DE_TOLERANCIA = 3
+
+
+def contexto_de_lotes(lotes):
+    """Aproveitamento histórico por cultura, calculado uma vez para a lista inteira."""
+    culturas = Cultura.objects.filter(pk__in={lote.cultura_id_id for lote in lotes})
+    return {'aproveitamento': {c.pk: services.aproveitamento_da_cultura(c)[0] for c in culturas},
+            'hoje': timezone.localdate()}
+
+
+class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
+                         viewsets.ReadOnlyModelViewSet):
+    """
+    Produção. Filtros: ?status=AT,PR &cultura= &mesa= &estufa= &busca= &plantio_de= &plantio_ate=
+    &colheita_de= &colheita_ate= &ordering=plantio|-plantio|colheita|-colheita|area|-area
+    POST planta (baixa os insumos do plantio); PATCH só altera observações.
+    """
     serializer_class = LotePlantioSerializer
+    queryset = LotePlantio.objects.all()
+
+    def get_queryset(self):
+        p = self.request.query_params
+        queryset = LotePlantio.objects.select_related('cultura_id', 'mesa_id__estufa')
+        if p.get('status'):
+            queryset = queryset.filter(status__in=p['status'].split(','))
+        for parametro, campo in (('cultura', 'cultura_id'), ('mesa', 'mesa_id'), ('estufa', 'mesa_id__estufa')):
+            if p.get(parametro):
+                queryset = queryset.filter(**{campo: p[parametro]})
+        if p.get('busca'):
+            queryset = queryset.filter(Q(codigo__icontains=p['busca']) | Q(cultura_id__nome_cultura__icontains=p['busca']))
+        for parametro, filtro in (('plantio_de', 'data_plantio__gte'), ('plantio_ate', 'data_plantio__lte'),
+                                  ('colheita_de', 'data_prevista_colheita__gte'),
+                                  ('colheita_ate', 'data_prevista_colheita__lte')):
+            if parse_date(p.get(parametro) or ''):
+                queryset = queryset.filter(**{filtro: p[parametro]})
+        return queryset.order_by(ORDENACOES.get(p.get('ordering'), 'data_prevista_colheita'), 'id')
+
+    def list(self, request, *args, **kwargs):
+        lotes = list(self.get_queryset())
+        return Response(self.get_serializer(lotes, many=True, context=contexto_de_lotes(lotes)).data)
+
+    def retrieve(self, request, *args, **kwargs):
+        lote = self.get_object()
+        return Response(self.get_serializer(lote, context=contexto_de_lotes([lote])).data)
+
+    def create(self, request, *args, **kwargs):
+        entrada = PlantioSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        lote = services.criar_lote(cultura=d['cultura_id'], mesa=d['mesa_id'], area_m2=d['area_m2'],
+                                   data_plantio=d['data_plantio'], observacoes=d['observacoes'], usuario=request.user)
+        return Response(self.get_serializer(lote, context=contexto_de_lotes([lote])).data, status=status.HTTP_201_CREATED)
+
+    def perform_update(self, serializer):
+        antes = serializer.instance.observacoes
+        lote = serializer.save()
+        if antes != lote.observacoes:
+            auditoria.registrar(auditoria.Tipo.ALTERACAO_CADASTRO, self.request.user, lote,
+                                f'Alterou as observações do lote {lote.codigo}', antes={'observacoes': antes},
+                                depois={'observacoes': lote.observacoes}, detalhes={'acao': 'alterou'})
 
     @transaction.atomic
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        origem = serializer.validated_data.pop('lote_origem', None)
-        usada = serializer.validated_data.pop('quantidade_origem', None)
-        funcionario = Funcionario.do_usuario(request.user)
-
-        if origem is not None and not serializer.validated_data.get('fornecedor'):
-            serializer.validated_data['fornecedor'] = f'Transplante do lote #{origem.id} ({origem.mesa_id.identificacao})'
-        # Todo plantio começa em cultivo, independente do que o cliente mandar
-        lote = serializer.save(status=LotePlantio.StatusPlantio.ATIVO)
-
-        if origem is not None:
-            origem = LotePlantio.objects.select_for_update().get(pk=origem.pk)
-            Estoque.objects.create(
-                lote_id=origem,
-                funcionario_id=funcionario,
-                tipo_movimentacao='Saída',
-                quantidade=usada,
-                unidade=origem.unidade or 'Unidades',
-                motivo=f'Transplante para a mesa {lote.mesa_id.identificacao} (lote #{lote.id})',
-            )
-            origem.quantidade -= usada
-            if origem.quantidade <= 0:
-                origem.quantidade = 0
-                origem.status = LotePlantio.StatusPlantio.ESTOQUE_BAIXO
-            origem.save()
-
-        # criação automática do log no Estoque
-        Estoque.objects.create(
-            lote_id=lote,
-            funcionario_id=funcionario,
-            tipo_movimentacao='Entrada',
-            quantidade=lote.quantidade,
-            unidade=lote.unidade or 'Unidades',
-            motivo='Entrada Inicial de Lote',
-            observacoes=f'Fornecedor: {lote.fornecedor}' if lote.fornecedor else None,
-        )
-
-        headers = self.get_success_headers(serializer.data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+    def destroy(self, request, *args, **kwargs):
+        """Cancela um plantio lançado por engano: estorna as baixas de insumo e apaga o lote."""
+        if not eh_gestor(request.user):
+            raise RegraDeNegocio('Apenas gerentes e administradores cancelam plantios.', status.HTTP_403_FORBIDDEN)
+        lote = LotePlantio.objects.select_for_update().get(pk=self.get_object().pk)
+        if lote.status not in STATUS_EM_CULTIVO or lote.colheita_set.exists():
+            raise RegraDeNegocio(f'O lote {lote.codigo} já tem histórico ({lote.get_status_display()}) '
+                                 'e não pode ser cancelado.')
+        baixas = MovimentacaoInsumo.objects.filter(origem_tipo='lote', origem_id=lote.pk, estornada_por__isnull=True)
+        for movimento in baixas.exclude(tipo_movimentacao=estoque.Tipo.ESTORNO):
+            estoque.estornar(movimento, usuario=request.user, motivo=f'Cancelamento do plantio {lote.codigo}')
+        foto, codigo, pk = auditoria.foto(lote), lote.codigo, lote.pk
+        lote.delete()
+        auditoria.registrar(auditoria.Tipo.PLANTIO, request.user, None, f'Cancelou o plantio {codigo}',
+                            antes=foto, detalhes={'acao': 'excluiu'}, entidade_tipo='loteplantio', entidade_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=['post'])
-    @transaction.atomic
     def registrar_perda(self, request, pk=None):
-        """Baixa plantas perdidas (praga, doença, clima). Perder o saldo todo encerra o lote como Perdido."""
-        lote = LotePlantio.objects.select_for_update().get(pk=self.get_object().pk)
-        if lote.status not in STATUS_EM_CULTIVO:
-            return Response({'error': 'Só é possível registrar perda de um lote em cultivo.'},
-                            status=status.HTTP_400_BAD_REQUEST)
-
+        """Perda total do lote (praga, doença, clima). Perdas parciais chegam com as ordens de colheita."""
         entrada = RegistrarPerdaSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
-        quantidade = entrada.validated_data.get('quantidade', lote.quantidade)
-        if quantidade > lote.quantidade:
-            return Response({'error': f'O lote tem apenas {lote.quantidade:g} {lote.unidade or "unidades"}.'},
-                            status=status.HTTP_400_BAD_REQUEST)
+        lote = services.registrar_perda_total(self.get_object(), motivo=entrada.validated_data['motivo'],
+                                              usuario=request.user)
+        return Response(self.get_serializer(lote, context=contexto_de_lotes([lote])).data)
 
-        Estoque.objects.create(
-            lote_id=lote,
-            funcionario_id=Funcionario.do_usuario(request.user),
-            tipo_movimentacao='Perda',
-            quantidade=quantidade,
-            unidade=lote.unidade or 'Unidades',
-            motivo=entrada.validated_data['motivo'],
-        )
-        lote.quantidade -= quantidade
-        if lote.quantidade <= 0:
-            lote.quantidade = 0
-            lote.status = LotePlantio.StatusPlantio.PERDIDO
-        lote.save()
-        return Response(self.get_serializer(lote).data)
-
-    def destroy(self, request, *args, **kwargs):
-        if not eh_gestor(request.user):
-            return Response(
-            {"error": "Acesso negado. Exclusivo para gerentes e administradores."},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-        # Lote com colheita ou já encerrado é histórico: some só por engano de cadastro, nunca depois
+    @action(detail=True)
+    def historico(self, request, pk=None):
+        """Linha do tempo do lote: plantio, baixas de insumo, alterações, perda e colheita."""
         lote = self.get_object()
-        if lote.status not in STATUS_EM_CULTIVO + STATUS_EM_ESTOQUE or lote.colheita_set.exists():
-            return Response(
-                {"error": f"O lote #{lote.id} já tem histórico ({lote.get_status_display()}) e não pode ser excluído."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        eventos = [{'data_hora': log.data_hora, 'tipo': log.tipo, 'tipo_nome': log.get_tipo_display(),
+                    'descricao': log.descricao, 'usuario': log.usuario.get_username() if log.usuario else 'Sistema'}
+                   for log in LogAuditoria.objects.filter(entidade_tipo='loteplantio', entidade_id=lote.pk)
+                   .select_related('usuario')]
+        movimentos = MovimentacaoInsumo.objects.filter(origem_tipo='lote', origem_id=lote.pk).select_related('insumo_id')
+        eventos += [{'data_hora': m.data_movimentacao, 'tipo': m.tipo_movimentacao,
+                     'tipo_nome': m.get_tipo_movimentacao_display(),
+                     'descricao': f'{estoque.formatar(-m.quantidade, m.insumo_id.unidade)} de {m.insumo_id.nome}',
+                     'usuario': m.funcionario_id.nome_completo if m.funcionario_id else 'Sistema'}
+                    for m in movimentos]
+        colheitas = Colheita.objects.filter(lote_id=lote).select_related('funcionario_id')
+        eventos += [{'data_hora': timezone.make_aware(datetime.combine(c.data_colheita, time(12))),
+                     'tipo': 'COLHEITA', 'tipo_nome': 'Colheita',
+                     'descricao': f'Colhido {estoque.formatar(c.quantidade_colhida)}, perda {estoque.formatar(c.quantidade_perda)}',
+                     'usuario': c.funcionario_id.nome_completo if c.funcionario_id else 'Sistema'}
+                    for c in colheitas]
+        return Response(sorted(eventos, key=lambda e: e['data_hora'], reverse=True))
 
-        return super().destroy(request, *args, **kwargs)
+
+class PreviaPlantioView(APIView):
+    """POST /api/producao/preview/ — plantas, produção esperada, data prevista e insumos, sem gravar."""
+
+    def post(self, request):
+        entrada = PlantioSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        return Response(services.previa(d['cultura_id'], d['mesa_id'], d['area_m2'], d['data_plantio']))
+
+
+def _capacidade_mesa(mesa, lotes):
+    ocupada = sum((lote.area_m2 for lote in lotes), start=0)
+    return {'mesa_id': mesa.pk, 'mesa': mesa.identificacao, 'status_mesa': mesa.status_mesa,
+            'area_total': mesa.area_m2, 'area_ocupada': ocupada, 'area_livre': max(mesa.area_m2 - ocupada, 0),
+            'lotes': [{'id': lote.pk, 'codigo': lote.codigo, 'cultura': lote.cultura_id.nome_cultura,
+                       'area_m2': lote.area_m2, 'status': lote.status} for lote in lotes]}
+
+
+def capacidade_por_estufa():
+    em_cultivo = {}
+    for lote in LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO).select_related('cultura_id'):
+        em_cultivo.setdefault(lote.mesa_id_id, []).append(lote)
+    resultado = []
+    for estufa in Estufa.objects.prefetch_related('mesas').order_by('nome_setor'):
+        mesas = [_capacidade_mesa(m, em_cultivo.get(m.pk, [])) for m in sorted(estufa.mesas.all(), key=lambda m: m.identificacao)]
+        total = sum((m['area_total'] for m in mesas), start=0)
+        ocupada = sum((m['area_ocupada'] for m in mesas), start=0)
+        resultado.append({'estufa_id': estufa.pk, 'estufa': estufa.nome_setor, 'area_estufa': estufa.area_m2,
+                          'area_total': total, 'area_ocupada': ocupada, 'area_livre': max(total - ocupada, 0),
+                          'percentual_ocupacao': round(ocupada * 100 / total) if total else 0, 'mesas': mesas})
+    return resultado
+
+
+class CapacidadeView(APIView):
+    """GET /api/estrutura/capacidade/ — m² totais, ocupados e livres por estufa e mesa."""
+
+    def get(self, request):
+        return Response(capacidade_por_estufa())
+
+
+class ResumoProducaoView(APIView):
+    """GET /api/producao/resumo/ — cards do topo da tela de Produção."""
+    JANELAS = (7, 15, 30)
+
+    def get(self, request):
+        hoje = timezone.localdate()
+        estufas = capacidade_por_estufa()
+        ativos = list(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO).select_related('cultura_id'))
+        contexto = contexto_de_lotes(ativos)['aproveitamento']
+        previsao = {}
+        for dias in self.JANELAS:
+            limite = hoje + timedelta(days=dias)
+            janela = {'KG': 0, 'UN': 0}
+            for lote in ativos:
+                if lote.data_prevista_colheita <= limite:
+                    janela[lote.unidade_producao] += lote.expectativa_producao * contexto[lote.cultura_id_id]
+            # Unidade (pé de alface, maço) não se divide: arredonda para inteiro
+            previsao[str(dias)] = {unidade: round(valor, 0 if unidade == 'UN' else 1) for unidade, valor in janela.items()}
+        prontos = [lote for lote in ativos if lote.status == Status.PRONTO]
+        return Response({
+            'area_total_m2': sum((e['area_total'] for e in estufas), start=0),
+            'area_ocupada_m2': sum((e['area_ocupada'] for e in estufas), start=0),
+            'area_livre_m2': sum((e['area_livre'] for e in estufas), start=0),
+            'lotes_em_cultivo': len(ativos),
+            'prontos_para_colher': len(prontos),
+            'atrasados': sum(1 for lote in prontos
+                             if (hoje - lote.data_prevista_colheita).days > DIAS_DE_TOLERANCIA),
+            'previsao_colheita': previsao,
+        })
