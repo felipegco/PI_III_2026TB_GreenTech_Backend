@@ -11,7 +11,7 @@ class Mesa(models.Model):
 
     estufa = models.ForeignKey(Estufa, on_delete=models.CASCADE, related_name='mesas', db_column='estufa_id', null=True)
     identificacao = models.CharField(max_length=50)
-    capacidade_maxima = models.DecimalField(max_digits=10, decimal_places=2, default=0.0)
+    area_m2 = models.DecimalField(max_digits=8, decimal_places=2, default=0)  # área de plantio da mesa
     status_mesa = models.CharField(max_length=30, choices=Status.choices, default=Status.LIVRE)
     observacoes = models.TextField(blank=True, null=True)
 

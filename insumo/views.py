@@ -38,6 +38,9 @@ class InsumoViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     queryset = Insumo.objects.all().order_by('nome')
     serializer_class = InsumoSerializer
 
+    def get_queryset(self):
+        return Insumo.objects.prefetch_related('componentes__componente').order_by('nome')
+
     @transaction.atomic
     def perform_create(self, serializer):
         saldo_inicial = serializer.validated_data.pop('saldo_inicial', None)
@@ -103,7 +106,9 @@ class MovimentacaoInsumoViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelV
         else:
             movimento = estoque.registrar_saida(dados['insumo_id'], dados['quantidade'], tipo=tipo, **comum,
                                                 observacoes=dados.get('observacoes'))
-        return Response(self.get_serializer(movimento).data, status=status.HTTP_201_CREATED)
+        # Saída de mistura vira uma movimentação por componente
+        muitos = isinstance(movimento, list)
+        return Response(self.get_serializer(movimento, many=muitos).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
     def estornar(self, request, pk=None):

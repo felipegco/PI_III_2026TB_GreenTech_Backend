@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from alerta.models import Alerta
-from alerta.services import FAIXA_PADRAO, avaliar_leitura, faixa_da_mesa, gerar_alertas
+from alerta.services import FAIXA_PADRAO, avaliar_leitura, montar_faixa, faixa_da_mesa, gerar_alertas
 from cultura.models import Cultura
 from estufa.models import Estufa
 from lotePlantio.models import LotePlantio
@@ -20,11 +20,11 @@ URL_ALERTAS = '/api/alertas/'
 class BaseAlertaTests(APITestCase):
 
     def setUp(self):
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', capacidade_maxima=100)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', capacidade_maxima=10)
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
+        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
         cultura = Cultura.objects.create(
             nome_cultura='Alface', tempo_medio_colheita=45,
-            temperatura_minima=18, temperatura_maxima=26, umidade_ideal=65,
+            temperatura_minima=18, temperatura_maxima=26, umidade_minima=50, umidade_maxima=80, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3,
         )
         LotePlantio.objects.create(
             cultura_id=cultura, mesa_id=self.mesa, data_plantio=date.today(),
@@ -43,9 +43,9 @@ class RegrasDeAlertaTests(BaseAlertaTests):
 
     def test_faixa_vem_da_cultura_ou_do_padrao(self):
         self.assertEqual(faixa_da_mesa(self.mesa), (
-            {'temp_min': 18.0, 'temp_max': 26.0, 'umidade_ideal': 65.0}, False,
+            montar_faixa(18.0, 26.0, 50.0, 80.0), False,
         ))
-        outra = Mesa.objects.create(estufa=self.mesa.estufa, identificacao='M2', capacidade_maxima=10)
+        outra = Mesa.objects.create(estufa=self.mesa.estufa, identificacao='M2', area_m2=10)
         self.assertEqual(faixa_da_mesa(outra), (FAIXA_PADRAO, True))
 
     def test_leitura_normal_nao_gera_alerta(self):

@@ -9,6 +9,8 @@ class Insumo(models.Model):
         DEFENSIVO = 'DF', 'Defensivo agrícola'
         SUBSTRATO = 'SB', 'Substrato'
         MUDA = 'MU', 'Muda ou semente'
+        # Receita (ex.: solução nutritiva): não tem saldo próprio, usar a mistura baixa os componentes
+        MISTURA = 'MI', 'Mistura (receita)'
         OUTRO = 'OU', 'Outro'
 
     nome = models.CharField(max_length=150)
@@ -25,6 +27,24 @@ class Insumo(models.Model):
 
     def __str__(self):
         return self.nome
+
+    @property
+    def eh_mistura(self):
+        return self.tipo == self.TipoInsumo.MISTURA
+
+
+class InsumoComponente(models.Model):
+    """Uma linha da receita: cada unidade da mistura leva `quantidade_por_unidade` do componente."""
+    mistura = models.ForeignKey(Insumo, on_delete=models.CASCADE, related_name='componentes')
+    componente = models.ForeignKey(Insumo, on_delete=models.PROTECT, related_name='usado_em_misturas')
+    quantidade_por_unidade = models.DecimalField(max_digits=12, decimal_places=4)
+
+    class Meta:
+        db_table = 'insumo_componente'
+        constraints = [models.UniqueConstraint(fields=['mistura', 'componente'], name='componente_unico_na_mistura')]
+
+    def __str__(self):
+        return f'{self.mistura}: {self.quantidade_por_unidade} {self.componente.unidade} de {self.componente}'
 
 
 class MovimentacaoInsumo(models.Model):

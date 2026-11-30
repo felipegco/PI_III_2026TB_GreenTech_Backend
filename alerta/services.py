@@ -2,13 +2,20 @@ from lotePlantio.models import STATUS_EM_CULTIVO, LotePlantio
 
 from .models import Alerta
 
-# Faixa usada quando a mesa não tem lote com cultura vinculada
-FAIXA_PADRAO = {'temp_min': 16.0, 'temp_max': 30.0, 'umidade_ideal': 70.0}
 
-# Mesmos limites da tela de alertas do front-end
+
+def montar_faixa(temp_min, temp_max, umid_min, umid_max):
+    """Limites de uma mesa. `umidade_ideal` é o meio da faixa, usado pelos simuladores."""
+    return {'temp_min': float(temp_min), 'temp_max': float(temp_max), 'umid_min': float(umid_min),
+            'umid_max': float(umid_max), 'umidade_ideal': (float(umid_min) + float(umid_max)) / 2}
+
+
+# Faixa usada quando a mesa não tem lote com cultura vinculada
+FAIXA_PADRAO = montar_faixa(16, 30, 55, 85)
+
+# Quanto além do limite a leitura vira crítica (mesmos limites da tela de alertas)
 TEMP_CRITICO_ALEM_DE = 4.0
-UMIDADE_TOLERANCIA = 15.0
-UMIDADE_CRITICO_ALEM_DE = 25.0
+UMIDADE_CRITICO_ALEM_DE = 10.0
 
 # Alinhados ao simulador de irrigação, que abre a válvula abaixo de 40 %
 SOLO_MINIMO = 40.0
@@ -26,11 +33,8 @@ def faixa_da_mesa(mesa):
     if not lote:
         return FAIXA_PADRAO, True
     cultura = lote.cultura_id
-    return {
-        'temp_min': float(cultura.temperatura_minima),
-        'temp_max': float(cultura.temperatura_maxima),
-        'umidade_ideal': float(cultura.umidade_ideal),
-    }, False
+    return montar_faixa(cultura.temperatura_minima, cultura.temperatura_maxima, cultura.umidade_minima,
+                        cultura.umidade_maxima), False
 
 
 def _formatar(numero):
@@ -58,16 +62,17 @@ def avaliar_leitura(leitura, faixa):
         })
 
     umidade = float(leitura.umidade)
-    umidade_ideal = faixa['umidade_ideal']
-    desvio = abs(umidade - umidade_ideal)
-    if desvio > UMIDADE_TOLERANCIA:
-        acima = umidade > umidade_ideal
+    umid_min, umid_max = faixa['umid_min'], faixa['umid_max']
+    if umidade < umid_min or umidade > umid_max:
+        acima = umidade > umid_max
+        diferenca = umidade - umid_max if acima else umid_min - umidade
         anomalias.append({
             'parametro': Alerta.Parametro.UMIDADE,
-            'gravidade': Alerta.Gravidade.CRITICO if desvio > UMIDADE_CRITICO_ALEM_DE else Alerta.Gravidade.ATENCAO,
+            'gravidade': Alerta.Gravidade.CRITICO if diferenca > UMIDADE_CRITICO_ALEM_DE else Alerta.Gravidade.ATENCAO,
             'valor_lido': umidade,
-            'faixa_esperada': f'{_formatar(umidade_ideal)}% (±{_formatar(UMIDADE_TOLERANCIA)}%)',
-            'mensagem': f'Umidade relativa está {"acima" if acima else "abaixo"} da ideal para este lote.',
+            'faixa_esperada': f'{_formatar(umid_min)}% a {_formatar(umid_max)}%',
+            'mensagem': f'Umidade relativa está {"acima do máximo" if acima else "abaixo do mínimo"} '
+                        'configurado para o cultivo.',
             'acao_sugerida': 'Aumentar a exaustão para reduzir a umidade e o risco de fungos.' if acima
                              else 'Acionar a nebulização para elevar a umidade do ar.',
         })

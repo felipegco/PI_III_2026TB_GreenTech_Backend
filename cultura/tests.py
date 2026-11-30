@@ -1,72 +1,158 @@
-from datetime import date, timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
 from rest_framework.test import APITestCase
 
-from colheita.models import Colheita
-from cultura.models import Cultura
-from estufa.models import Estufa
-from funcionarios.models import Funcionario
-from lotePlantio.models import LotePlantio
-from mesa.models import Mesa
+from cultura import services
+from cultura.models import Cultura, CulturaInsumoPadrao
+from insumo import services as estoque
+from insumo.models import Insumo, InsumoComponente
 
 URL = '/api/cultura/'
-AT, CO = LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio.COLHIDO
+FICHA = {'categoria': 'folhosa', 'tempo_medio_colheita': 45, 'temperatura_minima': 15, 'temperatura_maxima': 24,
+         'umidade_minima': 55, 'umidade_maxima': 85, 'espacamento_entre_plantas_cm': 25,
+         'espacamento_entre_linhas_cm': 25, 'produtividade_media_kg_m2': 3}
 
 
-class CulturaResumoTests(APITestCase):
+def cultura(nome='Alface', **campos):
+    return Cultura.objects.create(nome_cultura=nome, **{**FICHA, **campos})
+
+
+class FichaTecnicaTests(TestCase):
+    def test_validacoes_do_model(self):
+        for campos, campo_com_erro in (({'temperatura_minima': 30}, 'temperatura_minima'),
+                                       ({'umidade_minima': 90}, 'umidade_minima'),
+                                       ({'espacamento_entre_plantas_cm': 0}, 'espacamento_entre_plantas_cm'),
+                                       ({'tempo_medio_colheita': 0}, 'tempo_medio_colheita'),
+                                       ({'fator_perda_padrao_pct': 120}, 'fator_perda_padrao_pct')):
+            with self.assertRaises(ValidationError) as erro:
+                Cultura(nome_cultura='X', **{**FICHA, **campos}).full_clean()
+            self.assertIn(campo_com_erro, erro.exception.message_dict)
+
+    def test_plantas_por_m2_pelo_espacamento(self):
+        self.assertEqual(cultura().plantas_por_m2, Decimal('16.00'))  # 25 cm × 25 cm
+        self.assertEqual(cultura('Tomate', espacamento_entre_plantas_cm=40,
+                                 espacamento_entre_linhas_cm=100).plantas_por_m2, Decimal('2.50'))
+
+    def test_periodicidade_so_no_manejo(self):
+        alface = cultura()
+        adubo = Insumo.objects.create(nome='Adubo', unidade='kg')
+        with self.assertRaises(ValidationError):
+            CulturaInsumoPadrao(cultura=alface, insumo=adubo, quantidade_por_m2=1, fase='MANUTENCAO').full_clean()
+        with self.assertRaises(ValidationError):
+            CulturaInsumoPadrao(cultura=alface, insumo=adubo, quantidade_por_m2=1, fase='PLANTIO',
+                                periodicidade_dias=7).full_clean()
+
+    def test_consumo_estimado_confere_com_a_conta_manual(self):
+        alface = cultura()  # ciclo de 45 dias
+        espuma = Insumo.objects.create(nome='Espuma', unidade='placa', quantidade_atual=10)
+        adubo = Insumo.objects.create(nome='Adubo', unidade='kg', quantidade_atual=1)
+        CulturaInsumoPadrao.objects.create(cultura=alface, insumo=espuma, quantidade_por_m2='0.05', fase='PLANTIO')
+        CulturaInsumoPadrao.objects.create(cultura=alface, insumo=adubo, quantidade_por_m2='0.01', fase='MANUTENCAO',
+                                           periodicidade_dias=7)
+        resultado = services.consumo_estimado(alface, '100')
+        self.assertEqual(resultado['plantas_estimadas'], 1600)
+        self.assertEqual(resultado['producao_esperada_kg'], Decimal('300'))
+        plantio, manejo = resultado['itens']
+        self.assertEqual((plantio['por_aplicacao'], plantio['total_no_ciclo']), (Decimal('5'), Decimal('5')))
+        # Aplicações nos dias 7, 14, ..., 42: 6 vezes 1 kg
+        self.assertEqual((manejo['aplicacoes_no_ciclo'], manejo['total_no_ciclo']), (6, Decimal('6')))
+        self.assertEqual([(f['insumo'], f['falta']) for f in resultado['faltantes']], [('Adubo', Decimal('5'))])
+
+
+class MisturaTests(TestCase):
+    def setUp(self):
+        self.calcio = Insumo.objects.create(nome='Nitrato de Cálcio', unidade='kg', quantidade_atual=10)
+        self.magnesio = Insumo.objects.create(nome='Sulfato de Magnésio', unidade='kg', quantidade_atual=10)
+        self.solucao = Insumo.objects.create(nome='Solução A', unidade='L', tipo=Insumo.TipoInsumo.MISTURA)
+        InsumoComponente.objects.create(mistura=self.solucao, componente=self.calcio, quantidade_por_unidade='0.0008')
+        InsumoComponente.objects.create(mistura=self.solucao, componente=self.magnesio,
+                                        quantidade_por_unidade='0.0004')
+
+    def test_usar_mistura_baixa_os_componentes(self):
+        movimentos = estoque.registrar_saida(self.solucao, 1000, usuario=None, tipo=estoque.Tipo.SAIDA_MANUTENCAO)
+        self.assertEqual([m.quantidade for m in movimentos], [Decimal('-0.8'), Decimal('-0.4')])
+        self.calcio.refresh_from_db()
+        self.assertEqual(self.calcio.quantidade_atual, Decimal('9.2'))
+        self.assertIn('Solução A', movimentos[0].observacoes)
+
+    def test_mistura_sem_saldo_de_um_componente_nao_baixa_nada(self):
+        estoque.registrar_saida(self.magnesio, '9.9', usuario=None, tipo=estoque.Tipo.SAIDA_PLANTIO)
+        with self.assertRaisesMessage(estoque.RegraDeNegocio, 'falta 0,3 kg de Sulfato de Magnésio'):
+            estoque.registrar_saida(self.solucao, 1000, usuario=None, tipo=estoque.Tipo.SAIDA_MANUTENCAO)
+        self.calcio.refresh_from_db()
+        self.assertEqual(self.calcio.quantidade_atual, 10)
+
+    def test_mistura_nao_recebe_entrada(self):
+        with self.assertRaises(estoque.RegraDeNegocio):
+            estoque.registrar_entrada(self.solucao, 5, usuario=None)
+
+
+class RotaCulturaTests(APITestCase):
     def setUp(self):
         self.client.force_authenticate(get_user_model().objects.create_user('gerente', password='x'))
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='NFT', capacidade_maxima=300)
-        self.mesas = [Mesa.objects.create(estufa=estufa, identificacao=f'A{i}', capacidade_maxima=100)
-                      for i in range(1, 4)]
-        self.funcionario = Funcionario.objects.create(nome_completo='Operador', cpf='111.111.111-11')
-        self.alface = Cultura.objects.create(nome_cultura='Alface', categoria='folhosa', tempo_medio_colheita=45,
-                                             temperatura_minima=15, temperatura_maxima=24, umidade_ideal=70)
+        self.espuma = Insumo.objects.create(nome='Espuma', unidade='placa')
+        self.adubo = Insumo.objects.create(nome='Adubo', unidade='kg')
+        self.neem = Insumo.objects.create(nome='Neem', unidade='L')
 
-    def lote(self, mesa, dias_atras, status=AT):
-        return LotePlantio.objects.create(cultura_id=self.alface, mesa_id=mesa, status=status, quantidade=50,
-                                          data_plantio=date.today() - timedelta(days=dias_atras))
+    def test_cria_cultura_com_tres_insumos_numa_requisicao(self):
+        resposta = self.client.post(URL, {**FICHA, 'nome_cultura': 'Alface', 'insumos_padrao': [
+            {'insumo': self.espuma.pk, 'quantidade_por_m2': '0.05', 'fase': 'PLANTIO'},
+            {'insumo': self.adubo.pk, 'quantidade_por_m2': '0.01', 'fase': 'MANUTENCAO', 'periodicidade_dias': 7},
+            {'insumo': self.neem.pk, 'quantidade_por_m2': '0.002', 'fase': 'MANUTENCAO', 'periodicidade_dias': 14},
+        ]}, format='json')
+        self.assertEqual(resposta.status_code, 201, resposta.data)
+        self.assertEqual(len(resposta.data['insumos_padrao']), 3)
+        self.assertEqual(resposta.data['plantas_por_m2'], '16.00')
 
-    def item(self):
-        return next(c for c in self.client.get(URL).data if c['id'] == self.alface.id)
+        # Editar com outra lista substitui a ficha inteira
+        cultura_id = resposta.data['id']
+        resposta = self.client.patch(f'{URL}{cultura_id}/', {'insumos_padrao': [
+            {'insumo': self.adubo.pk, 'quantidade_por_m2': '0.02', 'fase': 'MANUTENCAO', 'periodicidade_dias': 7},
+        ]}, format='json')
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(CulturaInsumoPadrao.objects.get(cultura_id=cultura_id).quantidade_por_m2, Decimal('0.02'))
 
-    def test_categoria_padrao_e_nome(self):
-        Cultura.objects.create(nome_cultura='Sem categoria', tempo_medio_colheita=30, temperatura_minima=10,
-                               temperatura_maxima=20, umidade_ideal=60)
-        dados = {c['nome_cultura']: c for c in self.client.get(URL).data}
-        self.assertEqual(dados['Alface']['categoria_nome'], 'Folhosa')
-        self.assertEqual(dados['Sem categoria']['categoria'], 'outra')
-
-    def test_sem_lotes_ativos(self):
-        item = self.item()
-        self.assertEqual(item['lotes_ativos'], 0)
-        self.assertIsNone(item['proxima_colheita'])
-        self.assertIsNone(item['mesa_proxima_colheita'])
-
-    def test_proxima_colheita_pelo_lote_mais_antigo(self):
-        self.lote(self.mesas[0], 10)
-        self.lote(self.mesas[1], 30)
-        self.lote(self.mesas[2], 60, status=CO)  # encerrado não conta
-        item = self.item()
-        self.assertEqual(item['lotes_ativos'], 2)
-        self.assertEqual(item['mesa_proxima_colheita'], 'A2')
-        self.assertEqual(item['proxima_colheita'], str(date.today() + timedelta(days=15)))
-
-    def test_contagem_nao_multiplica_totais_de_colheita(self):
-        colhido = self.lote(self.mesas[0], 60, status=CO)
-        Colheita.objects.create(lote_id=colhido, funcionario_id=self.funcionario, quantidade_colhida=40,
-                                quantidade_perda=10)
-        self.lote(self.mesas[1], 5)
-        self.lote(self.mesas[2], 3)
-        item = self.item()
-        self.assertEqual(item['lotes_ativos'], 2)
-        self.assertEqual(item['total_colhido'], 40)
-        self.assertEqual(item['total_perda'], 10)
-        self.assertEqual(item['taxa_producao'], 80)
-
-    def test_categoria_invalida(self):
-        resposta = self.client.post(URL, {'nome_cultura': 'X', 'categoria': 'cacto', 'tempo_medio_colheita': 30,
-                                          'temperatura_minima': 10, 'temperatura_maxima': 20, 'umidade_ideal': 60})
+    def test_ficha_invalida_nao_grava_nada(self):
+        resposta = self.client.post(URL, {**FICHA, 'nome_cultura': 'Alface', 'insumos_padrao': [
+            {'insumo': self.adubo.pk, 'quantidade_por_m2': '0.01', 'fase': 'MANUTENCAO'},
+        ]}, format='json')
         self.assertEqual(resposta.status_code, 400)
-        self.assertIn('categoria', resposta.data)
+        self.assertIn('periodicidade_dias', str(resposta.data))
+        self.assertFalse(Cultura.objects.exists())
+
+    def test_umidade_minima_maior_que_maxima(self):
+        resposta = self.client.post(URL, {**FICHA, 'nome_cultura': 'X', 'umidade_minima': 90}, format='json')
+        self.assertEqual(resposta.status_code, 400)
+        self.assertIn('umidade_minima', resposta.data)
+
+    def test_filtros_climaticos_busca_e_ordem(self):
+        cultura('Alface', temperatura_maxima=24, umidade_maxima=85, tempo_medio_colheita=45)
+        cultura('Tomate', temperatura_maxima=29, umidade_maxima=80, tempo_medio_colheita=90)
+        cultura('Manjericão', temperatura_maxima=30, umidade_maxima=75, tempo_medio_colheita=50)
+
+        def nomes(**filtros):
+            return [c['nome_cultura'] for c in self.client.get(URL, filtros).data]
+
+        self.assertEqual(nomes(tolera_temp_acima_de=28), ['Manjericão', 'Tomate'])
+        self.assertEqual(nomes(tolera_umidade_acima_de=80), ['Alface', 'Tomate'])
+        self.assertEqual(nomes(tolera_temp_acima_de=28, tolera_umidade_acima_de=80), ['Tomate'])
+        self.assertEqual(nomes(busca='to'), ['Tomate'])
+        self.assertEqual(nomes(ordering='-ciclo'), ['Tomate', 'Manjericão', 'Alface'])
+        self.assertEqual(self.client.get(URL, {'tolera_temp_acima_de': 'quente'}).status_code, 400)
+
+    def test_rota_de_consumo_estimado(self):
+        alface = cultura()
+        CulturaInsumoPadrao.objects.create(cultura=alface, insumo=self.espuma, quantidade_por_m2='0.05', fase='PLANTIO')
+        resposta = self.client.get(f'{URL}{alface.pk}/consumo-estimado/', {'area_m2': '20'})
+        self.assertEqual((resposta.status_code, resposta.data['plantas_estimadas']), (200, 320))
+        self.assertEqual(resposta.data['itens'][0]['total_no_ciclo'], Decimal('1'))
+        self.assertEqual(self.client.get(f'{URL}{alface.pk}/consumo-estimado/').status_code, 400)
+
+    def test_catalogo_nao_traz_dados_de_cultivo(self):
+        cultura()
+        item = self.client.get(URL).data[0]
+        for campo in ('lotes_ativos', 'proxima_colheita', 'total_colhido', 'taxa_producao'):
+            self.assertNotIn(campo, item)

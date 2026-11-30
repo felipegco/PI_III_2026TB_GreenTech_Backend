@@ -107,25 +107,54 @@ def _positiva(quantidade) -> Decimal:
 @transaction.atomic
 def registrar_entrada(insumo, quantidade, *, usuario, tipo=Tipo.ENTRADA_MANUAL, motivo='', observacoes=None,
                       origem=None, momento=None):
+    if insumo.eh_mistura:
+        raise RegraDeNegocio(f'"{insumo.nome}" é uma mistura: dê entrada nos componentes.')
     if tipo not in ENTRADAS:
         raise RegraDeNegocio(f'{tipo} não é um tipo de entrada.')
     return _movimentar(insumo, tipo, _positiva(quantidade), usuario=usuario, motivo=motivo,
                        observacoes=observacoes, origem=origem, momento=momento)
 
 
+def expandir(insumo, quantidade) -> list[tuple[Insumo, Decimal]]:
+    """Insumo simples -> ele mesmo; mistura -> cada componente na proporção da receita."""
+    quantidade = decimal(quantidade)
+    if not insumo.eh_mistura:
+        return [(insumo, quantidade)]
+    receita = list(insumo.componentes.select_related('componente'))
+    if not receita:
+        raise RegraDeNegocio(f'A mistura "{insumo.nome}" não tem componentes cadastrados.')
+    return [(linha.componente, (linha.quantidade_por_unidade * quantidade).quantize(Decimal('0.001')))
+            for linha in receita]
+
+
 @transaction.atomic
 def registrar_saida(insumo, quantidade, *, usuario, tipo=Tipo.SAIDA_MANUAL, motivo='', observacoes=None,
                     origem=None, momento=None):
+    """Baixa do insumo. Numa mistura, baixa cada componente; devolve a lista de movimentações."""
     if tipo not in SAIDAS:
         raise RegraDeNegocio(f'{tipo} não é um tipo de saída.')
-    return _movimentar(insumo, tipo, -_positiva(quantidade), usuario=usuario, motivo=motivo,
-                       observacoes=observacoes, origem=origem, momento=momento)
+    quantidade = _positiva(quantidade)
+    if not insumo.eh_mistura:
+        return _movimentar(insumo, tipo, -quantidade, usuario=usuario, motivo=motivo, observacoes=observacoes,
+                           origem=origem, momento=momento)
+    faltando = faltantes([(insumo, quantidade)])
+    if faltando:
+        raise RegraDeNegocio(f'Saldo insuficiente para {formatar(quantidade, insumo.unidade)} de {insumo.nome}: '
+                             + descrever_faltantes(faltando))
+    nota = f'{formatar(quantidade, insumo.unidade)} de {insumo.nome}'
+    return [
+        _movimentar(componente, tipo, -parte, usuario=usuario, motivo=motivo, origem=origem, momento=momento,
+                    observacoes='; '.join(filter(None, [f'Componente de {nota}', observacoes])))
+        for componente, parte in expandir(insumo, quantidade) if parte > 0
+    ]
 
 
 @transaction.atomic
 def ajustar(insumo, diferenca, *, usuario, motivo, observacoes=None):
     """Acerto de inventário: diferença com sinal entre o contado e o saldo do sistema."""
     diferenca = decimal(diferenca)
+    if insumo.eh_mistura:
+        raise RegraDeNegocio(f'"{insumo.nome}" é uma mistura e não tem saldo próprio para ajustar.')
     if diferenca == 0:
         raise RegraDeNegocio('O ajuste não altera o saldo (diferença zero).')
     return _movimentar(insumo, Tipo.AJUSTE, diferenca, usuario=usuario, motivo=motivo, observacoes=observacoes)
@@ -144,10 +173,12 @@ def estornar(movimento, *, usuario, motivo):
 
 
 def faltantes(necessidades) -> list[dict]:
-    """[(insumo, quantidade)] -> o que não tem saldo, para avisar antes (prévia) ou recusar tudo de uma vez."""
+    """[(insumo, quantidade)] -> o que não tem saldo, para avisar antes (prévia) ou recusar tudo de uma vez.
+    Misturas entram pelos componentes."""
     total = {}
     for insumo, quantidade in necessidades:
-        total[insumo.pk] = total.get(insumo.pk, Decimal(0)) + decimal(quantidade)
+        for componente, parte in expandir(insumo, quantidade):
+            total[componente.pk] = total.get(componente.pk, Decimal(0)) + parte
     resultado = []
     for insumo in Insumo.objects.filter(pk__in=total).order_by('nome'):
         if insumo.quantidade_atual < total[insumo.pk]:
@@ -155,3 +186,7 @@ def faltantes(necessidades) -> list[dict]:
                               'necessario': total[insumo.pk], 'saldo': insumo.quantidade_atual,
                               'falta': total[insumo.pk] - insumo.quantidade_atual})
     return resultado
+
+
+def descrever_faltantes(faltando) -> str:
+    return '; '.join(f"falta {formatar(f['falta'], f['unidade'])} de {f['insumo']}" for f in faltando) + '.'

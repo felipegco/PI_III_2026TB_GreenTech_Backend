@@ -1,6 +1,15 @@
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+POSITIVO = MinValueValidator(Decimal('0.01'))
+
+
 class Cultura(models.Model):
+    """Ficha técnica (catálogo): o que a planta precisa e quanto rende. Não guarda nada do cultivo."""
+
     class Categoria(models.TextChoices):
         FOLHOSA = 'folhosa', 'Folhosa'
         FRUTIFERA = 'frutifera', 'Frutífera'
@@ -8,17 +17,81 @@ class Cultura(models.Model):
         HORTALICA_FRUTO = 'hortalica_fruto', 'Hortaliça de fruto'
         OUTRA = 'outra', 'Outra'
 
-    nome_cultura = models.CharField(max_length=100)
+    class UnidadeBase(models.TextChoices):
+        KG = 'KG', 'Quilo'
+        UN = 'UN', 'Unidade'
+
+    nome_cultura = models.CharField(max_length=100, unique=True)
     categoria = models.CharField(max_length=20, choices=Categoria.choices, default=Categoria.OUTRA)
     descricao = models.TextField(blank=True, null=True)
-    tempo_medio_colheita = models.IntegerField()
+    # Ciclo: dias do plantio até a colheita
+    tempo_medio_colheita = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     temperatura_minima = models.DecimalField(max_digits=5, decimal_places=2)
     temperatura_maxima = models.DecimalField(max_digits=5, decimal_places=2)
-    umidade_ideal = models.DecimalField(max_digits=5, decimal_places=2)
+    umidade_minima = models.DecimalField(max_digits=5, decimal_places=2,
+                                         validators=[MinValueValidator(0), MaxValueValidator(100)])
+    umidade_maxima = models.DecimalField(max_digits=5, decimal_places=2,
+                                         validators=[MinValueValidator(0), MaxValueValidator(100)])
+    espacamento_entre_plantas_cm = models.DecimalField(max_digits=6, decimal_places=2, validators=[POSITIVO])
+    espacamento_entre_linhas_cm = models.DecimalField(max_digits=6, decimal_places=2, validators=[POSITIVO])
+    produtividade_media_kg_m2 = models.DecimalField(max_digits=8, decimal_places=3, validators=[POSITIVO])
+    fator_perda_padrao_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('10'),
+                                                 validators=[MinValueValidator(0), MaxValueValidator(100)])
+    unidade_base = models.CharField(max_length=2, choices=UnidadeBase.choices, default=UnidadeBase.KG)
     observacoes = models.TextField(blank=True, null=True)
+
+    class Meta:
+        db_table = 'cultura'
+        ordering = ['nome_cultura']
 
     def __str__(self):
         return self.nome_cultura
 
+    def clean(self):
+        erros = {}
+        if None not in (self.temperatura_minima, self.temperatura_maxima) and \
+                self.temperatura_minima >= self.temperatura_maxima:
+            erros['temperatura_minima'] = 'A temperatura mínima deve ser menor que a máxima.'
+        if None not in (self.umidade_minima, self.umidade_maxima) and self.umidade_minima >= self.umidade_maxima:
+            erros['umidade_minima'] = 'A umidade mínima deve ser menor que a máxima.'
+        if erros:
+            raise ValidationError(erros)
+
+    @property
+    def plantas_por_m2(self) -> Decimal:
+        """Plantas que cabem em 1 m² com o espaçamento da ficha (cm × cm -> m²)."""
+        area_planta = self.espacamento_entre_plantas_cm * self.espacamento_entre_linhas_cm / Decimal(10000)
+        return (Decimal(1) / area_planta).quantize(Decimal('0.01'))
+
+
+class CulturaInsumoPadrao(models.Model):
+    """Quanto de cada insumo a cultura gasta por m²: no plantio (uma vez) ou no manejo (a cada N dias)."""
+
+    class Fase(models.TextChoices):
+        PLANTIO = 'PLANTIO', 'Plantio'
+        MANUTENCAO = 'MANUTENCAO', 'Manejo periódico'
+
+    cultura = models.ForeignKey(Cultura, on_delete=models.CASCADE, related_name='insumos_padrao')
+    # Por string: insumo não importa cultura, e cultura não importa o app insumo no carregamento
+    insumo = models.ForeignKey('insumo.Insumo', on_delete=models.PROTECT, related_name='usos_em_culturas')
+    quantidade_por_m2 = models.DecimalField(max_digits=10, decimal_places=4,
+                                            validators=[MinValueValidator(Decimal('0.0001'))])
+    fase = models.CharField(max_length=10, choices=Fase.choices)
+    periodicidade_dias = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    ativo = models.BooleanField(default=True)
+
     class Meta:
-        db_table = 'cultura'
+        db_table = 'cultura_insumo_padrao'
+        ordering = ['-fase', 'id']  # plantio antes do manejo
+        constraints = [
+            models.UniqueConstraint(fields=['cultura', 'insumo', 'fase'], name='insumo_unico_por_fase_da_cultura'),
+        ]
+
+    def __str__(self):
+        return f'{self.cultura}: {self.quantidade_por_m2} {self.insumo.unidade}/m² de {self.insumo} ({self.fase})'
+
+    def clean(self):
+        if self.fase == self.Fase.MANUTENCAO and not self.periodicidade_dias:
+            raise ValidationError({'periodicidade_dias': 'Informe de quantos em quantos dias o manejo se repete.'})
+        if self.fase == self.Fase.PLANTIO and self.periodicidade_dias:
+            raise ValidationError({'periodicidade_dias': 'Insumo do plantio é aplicado uma vez só, sem periodicidade.'})

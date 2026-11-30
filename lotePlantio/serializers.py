@@ -49,10 +49,6 @@ class LotePlantioSerializer(serializers.ModelSerializer):
                 'mesa_id': f'A mesa {mesa.identificacao} já tem o lote #{ocupante.id} '
                            f'({ocupante.cultura_id}) em cultivo. Colha ou registre a perda antes de replantar.'
             })
-        if mesa.capacidade_maxima and attrs.get('quantidade', 0) > mesa.capacidade_maxima:
-            raise serializers.ValidationError({
-                'quantidade': f'A mesa {mesa.identificacao} comporta até {mesa.capacidade_maxima:g} unidades.'
-            })
         if not cultura_configurada(cultura):
             raise serializers.ValidationError({
                 'cultura_id': f'Complete o cadastro de "{cultura}" (ciclo e faixa de temperatura) antes de plantar.'

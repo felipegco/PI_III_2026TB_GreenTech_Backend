@@ -10,13 +10,13 @@ from django.utils import timezone
 from alerta.models import Alerta
 from alerta.services import faixa_da_mesa, gerar_alertas
 from colheita.models import Colheita
-from cultura.models import Cultura
+from cultura.models import Cultura, CulturaInsumoPadrao
 from estoque.models import Estoque
 from estufa.models import Estufa
 from funcionarios.models import Funcionario
 from auditoria.models import LogAuditoria
 from insumo import services as estoque
-from insumo.models import Insumo, MovimentacaoInsumo
+from insumo.models import Insumo, InsumoComponente, MovimentacaoInsumo
 from lotePlantio.models import LotePlantio
 from mesa.models import Mesa
 from configuracao.models import LocalizacaoPropriedade
@@ -30,23 +30,49 @@ AT, ES, BX, CO, PE = (LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio
                       LotePlantio.StatusPlantio.ESTOQUE_BAIXO, LotePlantio.StatusPlantio.COLHIDO,
                       LotePlantio.StatusPlantio.PERDIDO)
 
-# nome, dias até a colheita, temp. mínima, temp. máxima, umidade ideal, descrição
+# nome, categoria, ciclo (dias), temp. mín./máx. (°C), umidade mín./máx. (%), espaçamento entre plantas e
+# entre linhas (cm), produtividade (kg/m²), perda padrão (%), unidade de venda, descrição
 CULTURAS = [
-    ('Alface Crespa', 'folhosa', 45, 15, 24, 70, 'Folhosa de ciclo curto, cultivada em perfis NFT.'),
-    ('Rúcula', 'folhosa', 35, 15, 25, 70, 'Folhosa de crescimento rápido, sensível a calor excessivo.'),
-    ('Manjericão', 'erva', 50, 18, 30, 60, 'Erva aromática; colheita por desbaste das pontas.'),
-    ('Tomate Cereja', 'frutifera', 90, 18, 29, 65, 'Fruto em cachos, cultivado em vasos com fibra de coco.'),
-    ('Morango', 'frutifera', 80, 13, 26, 70, 'Cultivo semi-hidropônico em bancadas suspensas.'),
-    ('Pimentão', 'hortalica_fruto', 100, 18, 30, 65, 'Ciclo longo; exige solo úmido e boa luminosidade.'),
+    ('Alface Crespa', 'folhosa', 45, 15, 24, 55, 85, 25, 25, 3.0, 10, 'UN',
+     'Folhosa de ciclo curto, cultivada em perfis NFT.'),
+    ('Rúcula', 'folhosa', 35, 15, 25, 55, 85, 10, 20, 1.5, 12, 'KG',
+     'Folhosa de crescimento rápido, sensível a calor excessivo.'),
+    ('Manjericão', 'erva', 50, 18, 30, 45, 75, 25, 30, 1.2, 8, 'KG',
+     'Erva aromática; colheita por desbaste das pontas.'),
+    ('Tomate Cereja', 'frutifera', 90, 18, 29, 50, 80, 40, 100, 6.0, 15, 'KG',
+     'Fruto em cachos, cultivado em vasos com fibra de coco.'),
+    ('Morango', 'frutifera', 80, 13, 26, 55, 85, 30, 40, 3.5, 15, 'KG',
+     'Cultivo semi-hidropônico em bancadas suspensas.'),
+    ('Pimentão', 'hortalica_fruto', 100, 18, 30, 50, 80, 50, 100, 5.0, 12, 'KG',
+     'Ciclo longo; exige solo úmido e boa luminosidade.'),
 ]
 
-# nome, tipo de cultivo, capacidade, mesas (identificação, capacidade, tem sensor de solo e válvula)
+# Receita da solução nutritiva (kg de cada sal por litro pronto)
+MISTURAS = [
+    ('Solução Nutritiva Padrão', 'L', [('Nitrato de Cálcio', 0.0008), ('Nitrato de Potássio', 0.0005),
+                                       ('Sulfato de Magnésio', 0.0004), ('MAP Purificado', 0.0002)]),
+]
+
+# Ficha técnica: cultura -> [(insumo, quantidade por m², fase, a cada N dias no manejo)]
+INSUMOS_PADRAO = {
+    'Alface Crespa': [('Espuma Fenólica', 0.05, 'PLANTIO', None), ('Solução Nutritiva Padrão', 5, 'MANUTENCAO', 7)],
+    'Rúcula': [('Espuma Fenólica', 0.15, 'PLANTIO', None), ('Solução Nutritiva Padrão', 4, 'MANUTENCAO', 7)],
+    'Manjericão': [('Espuma Fenólica', 0.04, 'PLANTIO', None), ('Solução Nutritiva Padrão', 4, 'MANUTENCAO', 7),
+                   ('Óleo de Neem', 0.002, 'MANUTENCAO', 14)],
+    'Tomate Cereja': [('Fibra de Coco', 0.5, 'PLANTIO', None), ('Solução Nutritiva Padrão', 8, 'MANUTENCAO', 7),
+                      ('Bacillus thuringiensis', 0.001, 'MANUTENCAO', 21)],
+    'Morango': [('Fibra de Coco', 0.4, 'PLANTIO', None), ('Solução Nutritiva Padrão', 6, 'MANUTENCAO', 7),
+                ('Óleo de Neem', 0.002, 'MANUTENCAO', 14)],
+    'Pimentão': [('Fibra de Coco', 0.5, 'PLANTIO', None), ('Solução Nutritiva Padrão', 8, 'MANUTENCAO', 7)],
+}
+
+# nome, tipo de cultivo, área (m²), mesas (identificação, área em m², tem sensor de solo e válvula)
 ESTUFAS = [
-    ('Estufa A - Folhosas', 'Hidroponia NFT', 600, [('A1', 150, False), ('A2', 150, False),
-                                                    ('A3', 150, False), ('A4', 150, False)]),
-    ('Estufa B - Frutíferas', 'Semi-hidropônico', 400, [('B1', 130, True), ('B2', 130, True),
-                                                       ('B3', 130, True)]),
-    ('Estufa C - Berçário', 'Mudas em bandejas', 200, [('C1', 90, True), ('C2', 90, True)]),
+    ('Estufa A - Folhosas', 'Hidroponia NFT', 120, [('A1', 24, False), ('A2', 24, False),
+                                                    ('A3', 24, False), ('A4', 24, False)]),
+    ('Estufa B - Frutíferas', 'Semi-hidropônico', 100, [('B1', 28, True), ('B2', 28, True),
+                                                       ('B3', 28, True)]),
+    ('Estufa C - Berçário', 'Mudas em bandejas', 40, [('C1', 15, True), ('C2', 15, True)]),
 ]
 
 # mesa, cultura, dias desde o plantio, status, quantidade, unidade
@@ -130,6 +156,7 @@ class Command(BaseCommand):
         self.mesas = self._criar_estrutura()
         self._criar_lotes()
         self._criar_insumos()
+        self._criar_fichas_tecnicas()
         leituras, irrigacoes, decisoes = self._criar_historico_clima(opts['dias'])
         # A demonstração mostra a IA no comando das válvulas, ligada pela gerente
         ModoIrrigacao.objects.update_or_create(pk=1, defaults={
@@ -149,7 +176,7 @@ class Command(BaseCommand):
 
     def _limpar(self):
         for modelo in (LogAuditoria, Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, Colheita, Estoque, MovimentacaoInsumo,
-                       Insumo, LotePlantio, Mesa, Estufa, Cultura):
+                       CulturaInsumoPadrao, InsumoComponente, Insumo, LotePlantio, Mesa, Estufa, Cultura):
             modelo.objects.all().delete()
         # Funcionários ligados a um login (como o do admin) continuam existindo
         Funcionario.objects.filter(usuario__isnull=True).delete()
@@ -187,18 +214,36 @@ class Command(BaseCommand):
         return {
             nome: Cultura.objects.create(
                 nome_cultura=nome, categoria=categoria, tempo_medio_colheita=ciclo, temperatura_minima=t_min,
-                temperatura_maxima=t_max, umidade_ideal=umidade, descricao=descricao,
+                temperatura_maxima=t_max, umidade_minima=u_min, umidade_maxima=u_max,
+                espacamento_entre_plantas_cm=e_plantas, espacamento_entre_linhas_cm=e_linhas,
+                produtividade_media_kg_m2=produtividade, fator_perda_padrao_pct=perda, unidade_base=unidade,
+                descricao=descricao,
             )
-            for nome, categoria, ciclo, t_min, t_max, umidade, descricao in CULTURAS
+            for (nome, categoria, ciclo, t_min, t_max, u_min, u_max, e_plantas, e_linhas, produtividade, perda,
+                 unidade, descricao) in CULTURAS
         }
+
+    def _criar_fichas_tecnicas(self):
+        """Misturas (receitas) e os insumos padrão de cada cultura, que o plantio e o manejo vão baixar."""
+        insumos = {i.nome: i for i in Insumo.objects.all()}
+        for nome, unidade, receita in MISTURAS:
+            mistura = Insumo.objects.create(nome=nome, tipo=Insumo.TipoInsumo.MISTURA, unidade=unidade)
+            InsumoComponente.objects.bulk_create(
+                InsumoComponente(mistura=mistura, componente=insumos[componente], quantidade_por_unidade=qtd)
+                for componente, qtd in receita)
+            insumos[nome] = mistura
+        CulturaInsumoPadrao.objects.bulk_create(
+            CulturaInsumoPadrao(cultura=self.culturas[cultura], insumo=insumos[insumo], quantidade_por_m2=qtd,
+                                fase=fase, periodicidade_dias=periodicidade)
+            for cultura, itens in INSUMOS_PADRAO.items() for insumo, qtd, fase, periodicidade in itens)
 
     def _criar_estrutura(self):
         mesas = {}
         for nome, tipo, capacidade, mesas_da_estufa in ESTUFAS:
-            estufa = Estufa.objects.create(nome_setor=nome, tipo_cultivo=tipo, capacidade_maxima=capacidade)
+            estufa = Estufa.objects.create(nome_setor=nome, tipo_cultivo=tipo, area_m2=capacidade)
             for identificacao, capacidade_mesa, tem_solo in mesas_da_estufa:
                 mesa = Mesa.objects.create(estufa=estufa, identificacao=identificacao,
-                                           capacidade_maxima=capacidade_mesa)
+                                           area_m2=capacidade_mesa)
                 mesa.tem_solo = tem_solo
                 mesas[identificacao] = mesa
         a4 = mesas['A4']

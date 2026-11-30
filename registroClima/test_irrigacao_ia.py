@@ -23,11 +23,11 @@ SEM_CIDADE = PrevisaoChuva(0.0, None, 6, False, None,
 
 class BaseIrrigacaoIA(APITestCase):
     def setUp(self):
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', capacidade_maxima=100)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', capacidade_maxima=10)
-        self.mesa2 = Mesa.objects.create(estufa=estufa, identificacao='A2', capacidade_maxima=10)
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
+        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', area_m2=10)
+        self.mesa2 = Mesa.objects.create(estufa=estufa, identificacao='A2', area_m2=10)
         # Mesa fora de estufa (como a NF-AUTO) não tem válvula
-        Mesa.objects.create(estufa=None, identificacao='NF-AUTO', capacidade_maxima=0)
+        Mesa.objects.create(estufa=None, identificacao='NF-AUTO', area_m2=0)
 
         User = get_user_model()
         self.operador = User.objects.create_user('operador', password='x')

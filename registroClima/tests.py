@@ -15,7 +15,7 @@ from mesa.models import Mesa
 from registroClima.management.commands.simular_irrigacao import (
     decidir, estado_atual, gerar_registro, valvula_da_mesa,
 )
-from alerta.services import FAIXA_PADRAO
+from alerta.services import FAIXA_PADRAO, montar_faixa
 from registroClima.management.commands.simular_leituras import faixa_da_mesa, gerar_leitura
 from registroClima.models import RegistroClima, RegistroIrrigacao
 
@@ -35,8 +35,8 @@ class IngestaoIotTests(APITestCase):
     """A ingestão dos sensores usa a chave de API do ambiente, não JWT."""
 
     def setUp(self):
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', capacidade_maxima=100)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', capacidade_maxima=10)
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
+        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
 
     def _enviar(self, payload, chave='chave-teste'):
         headers = {'HTTP_AUTHORIZATION': f'Api-Key {chave}'} if chave else {}
@@ -82,9 +82,9 @@ class ConsultaLeiturasTests(APITestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username='tester', password='x')
         self.client.force_authenticate(user)
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', capacidade_maxima=100)
-        self.m1 = Mesa.objects.create(estufa=estufa, identificacao='M1', capacidade_maxima=10)
-        self.m2 = Mesa.objects.create(estufa=estufa, identificacao='M2', capacidade_maxima=10)
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
+        self.m1 = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
+        self.m2 = Mesa.objects.create(estufa=estufa, identificacao='M2', area_m2=10)
         agora = timezone.now()
         for mesa, minutos, temp in [(self.m1, 10, 20), (self.m1, 1, 21), (self.m2, 5, 30)]:
             RegistroClima.objects.create(
@@ -110,15 +110,15 @@ class ConsultaLeiturasTests(APITestCase):
 class SimuladorLeiturasTests(APITestCase):
 
     def setUp(self):
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', capacidade_maxima=100)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', capacidade_maxima=10)
-        self.faixa = {'temp_min': 18.0, 'temp_max': 26.0, 'umidade_ideal': 65.0}
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
+        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
+        self.faixa = montar_faixa(18.0, 26.0, 50.0, 80.0)
 
     def test_faixa_vem_da_cultura_do_lote_ativo(self):
         self.assertEqual(faixa_da_mesa(self.mesa), FAIXA_PADRAO)
         cultura = Cultura.objects.create(
             nome_cultura='Alface', tempo_medio_colheita=45,
-            temperatura_minima=18, temperatura_maxima=26, umidade_ideal=65,
+            temperatura_minima=18, temperatura_maxima=26, umidade_minima=50, umidade_maxima=80, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3,
         )
         LotePlantio.objects.create(
             cultura_id=cultura, mesa_id=self.mesa, data_plantio=date.today(),
@@ -159,8 +159,8 @@ class SimuladorLeiturasTests(APITestCase):
 class SimuladorIrrigacaoTests(APITestCase):
 
     def setUp(self):
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', capacidade_maxima=100)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', capacidade_maxima=10)
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
+        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
 
     def _leitura_solo(self, umidade_solo):
         RegistroClima.objects.create(

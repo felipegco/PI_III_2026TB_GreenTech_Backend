@@ -21,10 +21,10 @@ class BaseLoteTests(APITestCase):
         usuario = get_user_model().objects.create_user(username='operador', password='x')
         self.funcionario = Funcionario.objects.create(nome_completo='Operador', cpf='111.111.111-11', usuario=usuario)
         self.client.force_authenticate(usuario)
-        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='NFT', capacidade_maxima=300)
-        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', capacidade_maxima=100)
+        estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='NFT', area_m2=300)
+        self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', area_m2=100)
         self.alface = Cultura.objects.create(nome_cultura='Alface', tempo_medio_colheita=45,
-                                             temperatura_minima=15, temperatura_maxima=24, umidade_ideal=70)
+                                             temperatura_minima=15, temperatura_maxima=24, umidade_minima=55, umidade_maxima=85, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
 
     def plantar(self, **extra):
         dados = {'cultura_id': self.alface.pk, 'mesa_id': self.mesa.pk, 'data_plantio': str(date.today()),
@@ -48,8 +48,7 @@ class PlantioTests(BaseLoteTests):
         self.assertEqual(resp.status_code, 400)
         self.assertIn('já tem o lote', str(resp.data['mesa_id']))
 
-    def test_plantio_respeita_capacidade_manutencao_e_mesa_sem_estufa(self):
-        self.assertEqual(self.plantar(quantidade=150).status_code, 400)
+    def test_plantio_respeita_manutencao_e_mesa_sem_estufa(self):
         self.mesa.status_mesa = Mesa.Status.MANUTENCAO
         self.mesa.save()
         self.assertEqual(self.plantar().status_code, 400)
@@ -58,7 +57,7 @@ class PlantioTests(BaseLoteTests):
 
     def test_nao_planta_cultura_com_cadastro_incompleto(self):
         incompleta = Cultura.objects.create(nome_cultura='Item da NF', tempo_medio_colheita=0,
-                                            temperatura_minima=0, temperatura_maxima=0, umidade_ideal=0)
+                                            temperatura_minima=0, temperatura_maxima=0, umidade_minima=0, umidade_maxima=15, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
         resp = self.plantar(cultura_id=incompleta.pk)
         self.assertEqual(resp.status_code, 400)
         self.assertIn('Complete o cadastro', str(resp.data['cultura_id']))
@@ -134,7 +133,8 @@ class CulturaTests(BaseLoteTests):
 
     def test_cultura_valida_faixa_e_ciclo(self):
         base = {'nome_cultura': 'Rúcula', 'tempo_medio_colheita': 35, 'temperatura_minima': 25,
-                'temperatura_maxima': 15, 'umidade_ideal': 70}
+                'temperatura_maxima': 15, 'umidade_minima': 55, 'umidade_maxima': 85,
+                'espacamento_entre_plantas_cm': 25, 'espacamento_entre_linhas_cm': 25, 'produtividade_media_kg_m2': 3}
         self.assertEqual(self.client.post('/api/cultura/', base, format='json').status_code, 400)
         base.update(temperatura_minima=15, temperatura_maxima=25, tempo_medio_colheita=0)
         self.assertEqual(self.client.post('/api/cultura/', base, format='json').status_code, 400)
@@ -144,7 +144,7 @@ class TransplanteTests(BaseLoteTests):
 
     def setUp(self):
         super().setUp()
-        bercario = Mesa.objects.create(estufa=self.mesa.estufa, identificacao='C2', capacidade_maxima=50)
+        bercario = Mesa.objects.create(estufa=self.mesa.estufa, identificacao='C2', area_m2=50)
         self.mudas = LotePlantio.objects.create(cultura_id=self.alface, mesa_id=bercario, data_plantio=date.today(),
                                                 status='ES', quantidade=6, unidade='BD')
 
@@ -166,7 +166,7 @@ class TransplanteTests(BaseLoteTests):
         self.assertEqual(self.plantar(lote_origem=self.mudas.pk, quantidade_origem=7).status_code, 400)
         self.assertEqual(self.plantar(lote_origem=self.mudas.pk).status_code, 400)
         rucula = Cultura.objects.create(nome_cultura='Rúcula', tempo_medio_colheita=35,
-                                        temperatura_minima=15, temperatura_maxima=25, umidade_ideal=70)
+                                        temperatura_minima=15, temperatura_maxima=25, umidade_minima=55, umidade_maxima=85, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
         self.assertEqual(self.plantar(cultura_id=rucula.pk, lote_origem=self.mudas.pk,
                                       quantidade_origem=1).status_code, 400)
         self.assertFalse(LotePlantio.objects.filter(status='AT').exists())
@@ -189,5 +189,5 @@ class ExclusaoTests(BaseLoteTests):
         self.plantar()
         self.assertEqual(self.client.delete(f'/api/cultura/{self.alface.pk}/').status_code, 400)
         vazia = Cultura.objects.create(nome_cultura='Teste', tempo_medio_colheita=10,
-                                       temperatura_minima=10, temperatura_maxima=20, umidade_ideal=60)
+                                       temperatura_minima=10, temperatura_maxima=20, umidade_minima=45, umidade_maxima=75, espacamento_entre_plantas_cm=25, espacamento_entre_linhas_cm=25, produtividade_media_kg_m2=3)
         self.assertEqual(self.client.delete(f'/api/cultura/{vazia.pk}/').status_code, 204)

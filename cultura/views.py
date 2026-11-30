@@ -1,57 +1,55 @@
+from decimal import Decimal, InvalidOperation
+
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db.models import (Case, Count, ExpressionWrapper, F, FloatField, IntegerField, OuterRef, Subquery,
-                              Sum, Value, When)
-from django.db.models.functions import Coalesce
 
 from auditoria.mixins import AuditoriaCadastroMixin
-from lotePlantio.models import STATUS_EM_CULTIVO, LotePlantio
+from GrennTech_backend.regras import RegraDeNegocio
+from . import services
 from .models import Cultura
 from .serializers import CulturaSerializer
 
+ORDENACOES = {'nome': 'nome_cultura', '-nome': '-nome_cultura', 'ciclo': 'tempo_medio_colheita',
+              '-ciclo': '-tempo_medio_colheita'}
+
+
+def _numero(params, nome):
+    valor = params.get(nome)
+    if valor in (None, ''):
+        return None
+    try:
+        return Decimal(valor.replace(',', '.'))
+    except InvalidOperation:
+        raise RegraDeNegocio(f'Filtro {nome} precisa ser um número.')
+
 
 class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
+    """
+    Catálogo. Filtros: ?busca=nome &categoria= &tolera_temp_acima_de=28 (máxima >= 28)
+    &tolera_umidade_acima_de=70 (umidade máxima >= 70) &ordering=nome|-nome|ciclo|-ciclo
+    """
     serializer_class = CulturaSerializer
 
     def get_queryset(self):
-        # Subqueries: um Count no mesmo join das colheitas multiplicaria as somas
-        em_cultivo = LotePlantio.objects.filter(cultura_id=OuterRef('pk'), status__in=STATUS_EM_CULTIVO)
-        mais_antigo = em_cultivo.order_by('data_plantio', 'id')
-        queryset = Cultura.objects.annotate(
-            lotes_ativos=Coalesce(Subquery(
-                em_cultivo.order_by().values('cultura_id').annotate(n=Count('id')).values('n'),
-                output_field=IntegerField(),
-            ), 0),
-            plantio_mais_antigo=Subquery(mais_antigo.values('data_plantio')[:1]),
-            mesa_proxima_colheita=Subquery(mais_antigo.values('mesa_id__identificacao')[:1]),
-        ).annotate(
-            total_colhido=Coalesce(
-                Sum('lotes_plantio__colheita__quantidade_colhida'),
-                0.0,
-                output_field=FloatField()
-            ),
-            total_perda=Coalesce(
-                Sum('lotes_plantio__colheita__quantidade_perda'),
-                0.0,
-                output_field=FloatField()
-            )
-        ).annotate(
-            total_geral=F('total_colhido') + F('total_perda')
-        ).annotate(
-            taxa_producao=Case(
-                When(
-                    total_geral__gt=0,
-                    then=ExpressionWrapper(
-                        (F('total_colhido') * 100.0) / F('total_geral'),
-                        output_field=FloatField()
-                    )
-                ),
-                default=Value(0.0),
-                output_field=FloatField()
-            )
-        )
+        params = self.request.query_params
+        queryset = Cultura.objects.prefetch_related('insumos_padrao__insumo')
+        if params.get('busca'):
+            queryset = queryset.filter(nome_cultura__icontains=params['busca'])
+        if params.get('categoria'):
+            queryset = queryset.filter(categoria=params['categoria'])
+        temperatura = _numero(params, 'tolera_temp_acima_de')
+        if temperatura is not None:
+            queryset = queryset.filter(temperatura_maxima__gte=temperatura)
+        umidade = _numero(params, 'tolera_umidade_acima_de')
+        if umidade is not None:
+            queryset = queryset.filter(umidade_maxima__gte=umidade)
+        return queryset.order_by(ORDENACOES.get(params.get('ordering'), 'nome_cultura'))
 
-        return queryset
+    @action(detail=True, url_path='consumo-estimado')
+    def consumo_estimado(self, request, pk=None):
+        """GET /api/cultura/{id}/consumo-estimado/?area_m2=100"""
+        return Response(services.consumo_estimado(self.get_object(), request.query_params.get('area_m2')))
 
     def destroy(self, request, *args, **kwargs):
         cultura = self.get_object()

@@ -9,7 +9,8 @@ from cultura.models import Cultura
 
 URL = '/api/auditoria/'
 DADOS_CULTURA = {'nome_cultura': 'Alface', 'tempo_medio_colheita': 45, 'temperatura_minima': 15,
-                 'temperatura_maxima': 25, 'umidade_ideal': 70}
+                 'temperatura_maxima': 25, 'umidade_minima': 55, 'umidade_maxima': 85,
+                'espacamento_entre_plantas_cm': 25, 'espacamento_entre_linhas_cm': 25, 'produtividade_media_kg_m2': 3}
 
 
 class LogTests(TestCase):

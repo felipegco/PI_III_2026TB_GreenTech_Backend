@@ -1,24 +1,77 @@
 from decimal import Decimal
 
 from rest_framework import serializers
-from .models import Insumo, MovimentacaoInsumo, PrevisaoEstoque
+from .models import Insumo, InsumoComponente, MovimentacaoInsumo, PrevisaoEstoque
+
+
+class InsumoComponenteSerializer(serializers.ModelSerializer):
+    componente_nome = serializers.CharField(source='componente.nome', read_only=True)
+    unidade = serializers.CharField(source='componente.unidade', read_only=True)
+    quantidade_por_unidade = serializers.DecimalField(max_digits=12, decimal_places=4,
+                                                      min_value=Decimal('0.0001'))
+
+    class Meta:
+        model = InsumoComponente
+        fields = ['componente', 'componente_nome', 'unidade', 'quantidade_por_unidade']
 
 
 class InsumoSerializer(serializers.ModelSerializer):
-    """O saldo é só leitura: muda pelas movimentações. `saldo_inicial` lança a primeira entrada no cadastro."""
+    """O saldo é só leitura: muda pelas movimentações. `saldo_inicial` lança a primeira entrada no cadastro.
+    Mistura (tipo MI) traz a receita em `componentes` e é gravada inteira junto com o insumo."""
     quantidade_atual = serializers.DecimalField(max_digits=12, decimal_places=3, read_only=True)
     abaixo_do_minimo = serializers.SerializerMethodField()
     tipo_nome = serializers.CharField(source='get_tipo_display', read_only=True)
     saldo_inicial = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal(0), write_only=True,
                                              required=False)
+    componentes = InsumoComponenteSerializer(many=True, required=False)
 
     class Meta:
         model = Insumo
         fields = ['id', 'nome', 'tipo', 'tipo_nome', 'unidade', 'quantidade_atual', 'estoque_minimo',
-                  'abaixo_do_minimo', 'validade', 'fornecedor', 'saldo_inicial']
+                  'abaixo_do_minimo', 'validade', 'fornecedor', 'saldo_inicial', 'componentes']
 
     def get_abaixo_do_minimo(self, insumo):
-        return insumo.quantidade_atual <= insumo.estoque_minimo
+        return not insumo.eh_mistura and insumo.quantidade_atual <= insumo.estoque_minimo
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        tipo = attrs.get('tipo', getattr(self.instance, 'tipo', None))
+        componentes = attrs.get('componentes')
+        if tipo == Insumo.TipoInsumo.MISTURA:
+            if componentes is None and self.instance is None or componentes == []:
+                raise serializers.ValidationError({'componentes': 'Informe os componentes da mistura.'})
+            if attrs.get('saldo_inicial'):
+                raise serializers.ValidationError({'saldo_inicial': 'Mistura não tem saldo próprio.'})
+            ids = [c['componente'].pk for c in componentes or []]
+            if len(ids) != len(set(ids)):
+                raise serializers.ValidationError({'componentes': 'Um componente aparece mais de uma vez.'})
+            for linha in componentes or []:
+                if linha['componente'].eh_mistura or (self.instance and linha['componente'].pk == self.instance.pk):
+                    raise serializers.ValidationError(
+                        {'componentes': f'"{linha["componente"]}" é uma mistura; use insumos simples na receita.'})
+        elif componentes:
+            raise serializers.ValidationError({'componentes': 'Só misturas (tipo MI) têm componentes.'})
+        elif self.instance is not None and self.instance.eh_mistura and tipo != Insumo.TipoInsumo.MISTURA:
+            raise serializers.ValidationError({'tipo': 'Uma mistura não vira insumo simples; cadastre um novo.'})
+        return attrs
+
+    def _gravar_receita(self, insumo, componentes):
+        if componentes is None:
+            return
+        insumo.componentes.all().delete()
+        InsumoComponente.objects.bulk_create(InsumoComponente(mistura=insumo, **linha) for linha in componentes)
+
+    def create(self, validated_data):
+        componentes = validated_data.pop('componentes', None)
+        insumo = super().create(validated_data)
+        self._gravar_receita(insumo, componentes)
+        return insumo
+
+    def update(self, instance, validated_data):
+        componentes = validated_data.pop('componentes', None)
+        insumo = super().update(instance, validated_data)
+        self._gravar_receita(insumo, componentes)
+        return insumo
 
 
 # Rótulos que o front antigo envia

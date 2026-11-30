@@ -185,7 +185,8 @@ def previsoes(recalcular=False, hoje=None):
     """Previsão de todos os insumos, recalculando só as desatualizadas. Mais críticos primeiro."""
     hoje = hoje or timezone.localdate()
     resultado = []
-    for insumo in Insumo.objects.select_related('previsao').order_by('nome'):
+    # Mistura não tem saldo próprio: o consumo dela aparece nos componentes
+    for insumo in Insumo.objects.exclude(tipo=Insumo.TipoInsumo.MISTURA).select_related('previsao').order_by('nome'):
         previsao = getattr(insumo, 'previsao', None)
         if recalcular or desatualizada(previsao, insumo, hoje):
             previsao = calcular(insumo, hoje)

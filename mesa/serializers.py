@@ -33,9 +33,9 @@ class MesaSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('A mesa tem um plantio em andamento. Colha ou registre a perda antes da manutenção.')
         return value
 
-    def validate_capacidade_maxima(self, value):
-        if value is not None and value < 0:
-            raise serializers.ValidationError('A capacidade da mesa não pode ser negativa.')
+    def validate_area_m2(self, value):
+        if value is None or value <= 0:
+            raise serializers.ValidationError('Informe a área da mesa em m² (maior que zero).')
         return value
 
     def validate(self, attrs):
@@ -44,8 +44,8 @@ class MesaSerializer(serializers.ModelSerializer):
         instance = self.instance
         estufa = attrs.get('estufa', instance.estufa if instance else None)
         capacidade = attrs.get(
-            'capacidade_maxima',
-            instance.capacidade_maxima if instance else Decimal('0'),
+            'area_m2',
+            instance.area_m2 if instance else Decimal('0'),
         )
 
         # Mesa sem estufa vinculada não consome capacidade de nenhum setor.
@@ -54,7 +54,7 @@ class MesaSerializer(serializers.ModelSerializer):
 
         # Em edição, só revalida se a estufa ou a capacidade mudaram. Assim uma
         # mesa antiga (já acima do limite) ainda pode ter observações/status editados.
-        if instance and estufa == instance.estufa and capacidade == instance.capacidade_maxima:
+        if instance and estufa == instance.estufa and capacidade == instance.area_m2:
             return attrs
 
         # Trava a linha da estufa para duas requisições simultâneas não estourarem o limite.
@@ -63,15 +63,15 @@ class MesaSerializer(serializers.ModelSerializer):
         outras_mesas = Mesa.objects.filter(estufa=estufa)
         if instance:
             outras_mesas = outras_mesas.exclude(pk=instance.pk)
-        ja_alocado = outras_mesas.aggregate(total=Sum('capacidade_maxima'))['total'] or Decimal('0')
-        disponivel = estufa.capacidade_maxima - ja_alocado
+        ja_alocado = outras_mesas.aggregate(total=Sum('area_m2'))['total'] or Decimal('0')
+        disponivel = estufa.area_m2 - ja_alocado
 
         if capacidade > disponivel:
             raise serializers.ValidationError({
-                'capacidade_maxima': (
-                    f'A estufa "{estufa.nome_setor}" tem capacidade {estufa.capacidade_maxima}, '
-                    f'já alocada: {ja_alocado}, disponível: {max(disponivel, Decimal("0"))}. '
-                    f'A mesa não pode ter capacidade {capacidade}.'
+                'area_m2': (
+                    f'A estufa "{estufa.nome_setor}" tem {estufa.area_m2} m², '
+                    f'as outras mesas já ocupam {ja_alocado} m² e sobram {max(disponivel, Decimal("0"))} m². '
+                    f'A mesa não pode ter {capacidade} m².'
                 )
             })
 
