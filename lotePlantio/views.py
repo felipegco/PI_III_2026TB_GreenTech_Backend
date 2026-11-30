@@ -1,4 +1,4 @@
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 
 from django.db import transaction
 from django.db.models import Count, Q, Sum
@@ -12,16 +12,15 @@ from rest_framework.views import APIView
 from auditoria import services as auditoria
 from auditoria.models import LogAuditoria
 from colheita.models import Colheita
-from cultura.models import Cultura
 from estufa.models import Estufa
 from funcionarios.permissoes import eh_gestor
 from GrennTech_backend.regras import RegraDeNegocio
 from insumo import services as estoque
 from insumo.models import MovimentacaoInsumo
-from . import services
+from . import previsao, services
 from .models import STATUS_EM_CULTIVO, LotePlantio, PerdaProducao
-from .serializers import (LotePlantioSerializer, PerdaProducaoSerializer, PlantioSerializer,
-                          RegistrarPerdaSerializer)
+from .serializers import (DisponibilidadeSerializer, LotePlantioSerializer, PerdaProducaoSerializer,
+                          PlantioSerializer, PrevisaoSafraSerializer, RegistrarPerdaSerializer)
 
 Status = LotePlantio.StatusPlantio
 ORDENACOES = {'plantio': 'data_plantio', '-plantio': '-data_plantio', 'colheita': 'data_prevista_colheita',
@@ -31,10 +30,14 @@ DIAS_DE_TOLERANCIA = 3
 
 
 def contexto_de_lotes(lotes):
-    """Aproveitamento histórico por cultura, calculado uma vez para a lista inteira."""
-    culturas = Cultura.objects.filter(pk__in={lote.cultura_id_id for lote in lotes})
-    return {'aproveitamento': {c.pk: services.aproveitamento_da_cultura(c)[0] for c in culturas},
-            'hoje': timezone.localdate()}
+    """Previsão de safra dos lotes em cultivo, calculada uma vez para a lista inteira."""
+    hoje = timezone.localdate()
+    em_cultivo = [lote for lote in lotes if lote.status in STATUS_EM_CULTIVO]
+    colhidos = previsao.colhido_em_andamento(em_cultivo)
+    modelo = previsao.preditor()
+    return {'previsoes': {lote.pk: previsao.previsao_do_lote(lote, modelo, hoje, colhidos.get(lote.pk))
+                          for lote in em_cultivo},
+            'hoje': hoje}
 
 
 class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
@@ -135,7 +138,8 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
         colheitas = Colheita.objects.filter(lote_id=lote).select_related('funcionario_id')
         eventos += [{'data_hora': timezone.make_aware(datetime.combine(c.data_colheita, time(12))),
                      'tipo': 'COLHEITA', 'tipo_nome': 'Colheita',
-                     'descricao': f'Colhido {estoque.formatar(c.quantidade_colhida)}, perda {estoque.formatar(c.quantidade_perda)}',
+                     'descricao': f'Colhido {estoque.formatar(c.quantidade_colhida)} '
+                                  f'({lote.get_unidade_producao_display().lower()})',
                      'usuario': c.funcionario_id.nome_completo if c.funcionario_id else 'Sistema'}
                     for c in colheitas]
         return Response(sorted(eventos, key=lambda e: e['data_hora'], reverse=True))
@@ -222,17 +226,8 @@ class ResumoProducaoView(APIView):
     def get(self, request):
         hoje = timezone.localdate()
         estufas = capacidade_por_estufa()
-        ativos = list(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO).select_related('cultura_id'))
-        contexto = contexto_de_lotes(ativos)['aproveitamento']
-        previsao = {}
-        for dias in self.JANELAS:
-            limite = hoje + timedelta(days=dias)
-            janela = {'KG': 0, 'UN': 0}
-            for lote in ativos:
-                if lote.data_prevista_colheita <= limite:
-                    janela[lote.unidade_producao] += services.esperado_restante(lote) * contexto[lote.cultura_id_id]
-            # Unidade (pé de alface, maço) não se divide: arredonda para inteiro
-            previsao[str(dias)] = {unidade: round(valor, 0 if unidade == 'UN' else 1) for unidade, valor in janela.items()}
+        ativos = list(LotePlantio.objects.filter(status__in=STATUS_EM_CULTIVO))
+        previsao_colheita = previsao.previsao_por_janela(hoje, self.JANELAS)
         prontos = [lote for lote in ativos if lote.status == Status.PRONTO]
         return Response({
             'area_total_m2': sum((e['area_total'] for e in estufas), start=0),
@@ -242,5 +237,28 @@ class ResumoProducaoView(APIView):
             'prontos_para_colher': len(prontos),
             'atrasados': sum(1 for lote in prontos
                              if (hoje - lote.data_prevista_colheita).days > DIAS_DE_TOLERANCIA),
-            'previsao_colheita': previsao,
+            'previsao_colheita': previsao_colheita,
         })
+
+
+class PrevisaoSafraView(APIView):
+    """GET /api/producao/previsao-safra/?semanas=8&cultura= — previsão por semana e cultura, com a faixa
+    provável, os lotes que a compõem e qual modelo fez a conta."""
+
+    def get(self, request):
+        entrada = PrevisaoSafraSerializer(data=request.query_params)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        return Response(previsao.safra(timezone.localdate(), d['semanas'], d.get('cultura')))
+
+
+class DisponibilidadeView(APIView):
+    """GET /api/producao/disponibilidade/?cultura=&quantidade=&data=&unidade_venda= — "o cliente quer 10 kg
+    para tal dia": estoque do produto colhido + colheita prevista até a data, no cenário esperado e no pessimista."""
+
+    def get(self, request):
+        entrada = DisponibilidadeSerializer(data=request.query_params)
+        entrada.is_valid(raise_exception=True)
+        d = entrada.validated_data
+        return Response(previsao.disponibilidade(d['cultura'], d['quantidade'], d['data'], timezone.localdate(),
+                                                 unidade_venda=d.get('unidade_venda')))

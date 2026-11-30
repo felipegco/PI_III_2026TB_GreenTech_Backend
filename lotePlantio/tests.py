@@ -7,14 +7,13 @@ from django.test import TestCase
 from rest_framework.test import APITestCase
 
 from auditoria.models import LogAuditoria
-from colheita.models import Colheita
 from cultura.models import Cultura, CulturaInsumoPadrao
 from estufa.models import Estufa
 from funcionarios.models import Funcionario
 from insumo import services as estoque
 from insumo.models import Insumo, MovimentacaoInsumo
 from lotePlantio import services
-from lotePlantio.fabricas import lote_de_teste
+from lotePlantio.fabricas import colheita_encerrada, lote_de_teste
 from lotePlantio.models import LotePlantio, ManejoExecucao
 from mesa.models import Mesa
 
@@ -61,8 +60,7 @@ class EstimativaTests(Base, TestCase):
 
     def test_aproveitamento_aprende_com_as_colheitas(self):
         for colhido in ('24', '27'):  # esperado 30 em cada: aproveitamento de 85%
-            lote = lote_de_teste(self.alface, self.mesa, area_m2='10', status=Status.COLHIDO)
-            Colheita.objects.create(lote_id=lote, quantidade_colhida=colhido)
+            colheita_encerrada(self.alface, self.mesa, date.today() - timedelta(days=60), colhido, area_m2='10')
         estimativa = services.estimar(self.alface, Decimal('10'), date.today())
         self.assertEqual((estimativa.origem_aproveitamento, estimativa.lotes_no_historico), ('historico', 2))
         self.assertEqual(estimativa.expectativa_ajustada, Decimal('25.5'))

@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework import serializers
 
-from cultura.models import Cultura
+from cultura.models import Cultura, UnidadeVenda
 from mesa.models import Mesa
 from .models import LotePlantio, PerdaProducao
 
@@ -22,13 +22,14 @@ class LotePlantioSerializer(serializers.ModelSerializer):
     percentual_ciclo = serializers.SerializerMethodField()
     expectativa_ajustada = serializers.SerializerMethodField()
     ordem_pendente = serializers.SerializerMethodField()
+    previsao = serializers.SerializerMethodField()
 
     class Meta:
         model = LotePlantio
         fields = ['id', 'codigo', 'cultura_id', 'cultura_nome', 'categoria', 'mesa_id', 'mesa', 'estufa_id',
                   'estufa_nome', 'area_m2', 'data_plantio', 'data_prevista_colheita', 'ciclo_dias', 'dias_restantes',
                   'percentual_ciclo', 'quantidade_plantas_estimada', 'expectativa_producao', 'perda_acumulada',
-                  'expectativa_ajustada', 'unidade_producao', 'status', 'status_nome', 'ordem_pendente',
+                  'expectativa_ajustada', 'previsao', 'unidade_producao', 'status', 'status_nome', 'ordem_pendente',
                   'observacoes']
         read_only_fields = [c for c in fields if c != 'observacoes']
 
@@ -43,15 +44,22 @@ class LotePlantioSerializer(serializers.ModelSerializer):
         decorrido = (self._hoje() - lote.data_plantio).days
         return max(0, min(100, round(decorrido * 100 / total)))
 
+    def _previsao(self, lote):
+        # Calculada uma vez para a lista na view (contexto_de_lotes); só existe para lotes em cultivo
+        return self.context.get('previsoes', {}).get(lote.pk)
+
     def get_expectativa_ajustada(self, lote):
-        # Fator por cultura calculado uma vez na view (evita uma consulta por lote)
-        fator = self.context.get('aproveitamento', {}).get(lote.cultura_id_id)
-        if fator is None:
+        """Total previsto para o lote: esperado pela ficha, menos as perdas do cultivo, vezes o aproveitamento."""
+        p = self._previsao(lote)
+        return p['total'] if p else None
+
+    def get_previsao(self, lote):
+        p = self._previsao(lote)
+        if not p:
             return None
-        casas = Decimal('1') if lote.unidade_producao == 'UN' else Decimal('0.001')
-        # Esperado pela ficha, menos as perdas do cultivo, vezes o aproveitamento histórico
-        restante = max(lote.expectativa_producao - lote.perda_acumulada, Decimal(0))
-        return (restante * fator).quantize(casas)
+        return {k: p[k] for k in ('inicio', 'fim', 'total', 'total_minimo', 'total_maximo', 'colhido')} | {
+            'restante': round(p['restante'], 3), 'origem': p['rendimento']['origem'],
+            'amostras': p['rendimento']['amostras']}
 
     def get_ordem_pendente(self, lote):
         ordem = next((o for o in lote.ordens_colheita.all() if o.status == 'PENDENTE'), None)
@@ -102,3 +110,16 @@ class PerdaProducaoSerializer(serializers.ModelSerializer):
         fields = ['id', 'lote', 'lote_codigo', 'cultura_id', 'cultura_nome', 'mesa', 'quantidade', 'unidade',
                   'unidade_nome', 'quantidade_base', 'unidade_lote', 'motivo', 'motivo_nome', 'descricao', 'data',
                   'funcionario_nome']
+
+
+class PrevisaoSafraSerializer(serializers.Serializer):
+    semanas = serializers.IntegerField(min_value=1, max_value=26, default=8)
+    cultura = serializers.PrimaryKeyRelatedField(queryset=Cultura.objects.all(), required=False)
+
+
+class DisponibilidadeSerializer(serializers.Serializer):
+    cultura = serializers.PrimaryKeyRelatedField(queryset=Cultura.objects.all())
+    quantidade = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal('0.001'))
+    data = serializers.DateField()
+    unidade_venda = serializers.PrimaryKeyRelatedField(queryset=UnidadeVenda.objects.filter(ativa=True),
+                                                       required=False, allow_null=True)

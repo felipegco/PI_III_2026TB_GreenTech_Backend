@@ -13,6 +13,7 @@ from auditoria.models import LogAuditoria
 from alerta.services import faixa_da_mesa, gerar_alertas
 from colheita import services as colheitas
 from colheita.models import Colheita, OrdemColheita
+from cultura import services as ficha
 from cultura.models import Cultura, CulturaInsumoPadrao, UnidadeVenda
 from estoque import services as produto_estoque
 from estoque.models import Estoque, MovimentoProduto, ProdutoEstoque
@@ -97,6 +98,20 @@ LOTES_COLHIDOS = [
     ('C1', 'Manjericão', 82, 31, 12, 0.93),
     ('A4', 'Alface Crespa', 51, 6, 24, 0.95),
 ]
+
+# Safras anteriores ao sistema (só produção e colheita, sem estoque nem insumos da época), base da previsão de
+# safra: cultura -> (dias entre plantios, área (m²), mesas em rodízio, colheitas por lote, janela de colheita
+# (dias), efeito do calor no aproveitamento, efeito do calor no ciclo (dias)). No verão a alface e a rúcula
+# rendem menos e o morango sofre; tomate, pimentão e manjericão gostam de calor e fecham o ciclo antes.
+SAFRAS_ANTERIORES = {
+    'Alface Crespa': (21, 24, ('A1', 'A2', 'A3', 'A4'), 1, 0, -0.08, -3),
+    'Rúcula': (28, 20, ('A2', 'A3'), 1, 0, -0.07, -2),
+    'Manjericão': (35, 12, ('C1',), 2, 14, 0.05, -3),
+    'Tomate Cereja': (35, 14, ('B1', 'B3'), 5, 35, 0.06, -6),
+    'Morango': (40, 12, ('B2',), 6, 40, -0.08, 4),
+    'Pimentão': (40, 14, ('B3', 'B1'), 4, 30, 0.06, -6),
+}
+SAFRAS_DE, SAFRAS_ATE = 640, 110  # plantios entre 640 e 110 dias atrás (quase dois anos)
 
 # mesa, cultura, dias desde o plantio, dias desde a perda, área (m²), motivo
 LOTES_PERDIDOS = [
@@ -320,8 +335,57 @@ class Command(BaseCommand):
         OrdemColheita.objects.filter(pk=ordem.pk).update(**datas)
         return colheita
 
+    def _criar_safras_anteriores(self):
+        """Lotes já encerrados de antes do sistema, com efeito da estação no rendimento e no ciclo. Gravados
+        direto (ordem realizada e colheitas a granel), sem movimentar estoque: o produto já foi vendido."""
+        plantios = []
+        for nome, (intervalo, area, mesas, n_colheitas, janela, efeito_rend, efeito_ciclo) in SAFRAS_ANTERIORES.items():
+            for i, dias in enumerate(range(SAFRAS_DE - self.rng.randint(0, intervalo), SAFRAS_ATE, -intervalo)):
+                plantios.append((self._dia(dias), nome, mesas[i % len(mesas)], area, n_colheitas, janela,
+                                 efeito_rend, efeito_ciclo))
+        rafael = self._funcionario()
+        for plantio, nome, mesa, area, n_colheitas, janela, efeito_rend, efeito_ciclo in sorted(plantios):
+            cultura, area = self.culturas[nome], Decimal(area)
+            # +1 no meio de janeiro (pico do verão), -1 no meio de julho
+            calor = math.cos(2 * math.pi * (plantio.timetuple().tm_yday - 15) / 365.25)
+            base = 1 - float(cultura.fator_perda_padrao_pct) / 100
+            fracao = min(max(base + efeito_rend * calor + self.rng.gauss(0, 0.025), 0.55), 1.0)
+            prevista = plantio + timedelta(days=cultura.tempo_medio_colheita)
+            primeira = prevista + timedelta(days=round(efeito_ciclo * calor + self.rng.gauss(0, 1.5)))
+            duracao = max(round(janela + self.rng.gauss(0, 4)), 0) if n_colheitas > 1 else 0
+            plantas = ficha.plantas_estimadas(cultura, area)
+            unidade = cultura.unidade_base
+            esperado = (Decimal(plantas) if unidade == 'UN'
+                        else (area * Decimal(str(cultura.produtividade_media_kg_m2))).quantize(Decimal('0.001')))
+            colhido = (esperado * Decimal(str(round(fracao, 4)))).quantize(Decimal('1' if unidade == 'UN' else '0.1'))
+            lote = LotePlantio.objects.create(
+                codigo=producao.gerar_codigo(cultura, plantio), cultura_id=cultura, mesa_id=self.mesas[mesa],
+                area_m2=area, data_plantio=plantio, data_prevista_colheita=prevista, quantidade_plantas_estimada=plantas,
+                expectativa_producao=esperado, unidade_producao=unidade, status=CO,
+                observacoes='Safra anterior ao sistema (histórico importado).',
+            )
+            ultima = primeira + timedelta(days=duracao)
+            perda = esperado - colhido
+            ordem = OrdemColheita.objects.create(
+                lote=lote, data_prevista=prevista, status=OrdemColheita.Status.REALIZADA,
+                criada_em=timezone.make_aware(datetime.combine(prevista, time(7))),
+                encerrada_em=timezone.make_aware(datetime.combine(ultima, time(17))),
+                esperado=esperado, colhido=colhido, perda=perda,
+                perda_pct=(perda * 100 / esperado).quantize(Decimal('0.01')),
+            )
+            # Colheitas espaçadas na janela; a última leva o que sobrou do arredondamento
+            partes, casas = [], Decimal('1' if unidade == 'UN' else '0.1')
+            for k in range(n_colheitas):
+                dia = primeira + timedelta(days=round(duracao * k / max(n_colheitas - 1, 1)))
+                quantidade = (colhido / n_colheitas).quantize(casas) if k < n_colheitas - 1 else colhido - sum(
+                    q for _, q in partes)
+                partes.append((dia, quantidade))
+            Colheita.objects.bulk_create(Colheita(ordem=ordem, lote_id=lote, funcionario_id=rafael, data_colheita=dia,
+                                                  quantidade_colhida=quantidade) for dia, quantidade in partes)
+
     def _criar_lotes(self):
         self._criar_unidades_venda()
+        self._criar_safras_anteriores()
         # Primeiro os encerrados: o aproveitamento histórico deles corrige a estimativa dos que estão em cultivo
         for mesa, cultura, dias, dias_colheita, area, fracao in LOTES_COLHIDOS:
             lote = self._novo_lote(mesa, cultura, dias, area)

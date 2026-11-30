@@ -17,15 +17,12 @@ from GrennTech_backend.regras import RegraDeNegocio
 from insumo import services as estoque
 from mesa.models import Mesa
 from funcionarios.models import Funcionario
+from . import previsao
 from .models import STATUS_EM_CULTIVO, LotePlantio, ManejoExecucao, PerdaProducao
 
 Status = LotePlantio.StatusPlantio
 TRES_CASAS = Decimal('0.001')
 HORA_DO_MANEJO = time(7)
-# Quantos lotes encerrados recentes entram na conta do aproveitamento histórico
-LOTES_NO_HISTORICO = 10
-# O histórico só corrige a ficha dentro desses limites (um lote muito fora da curva não distorce tudo)
-APROVEITAMENTO_MIN, APROVEITAMENTO_MAX = Decimal('0.3'), Decimal('1.3')
 
 
 @dataclass
@@ -33,32 +30,18 @@ class Estimativa:
     plantas: int
     expectativa: Decimal          # pela ficha técnica, na unidade de venda da cultura
     unidade: str
-    data_prevista: date
-    aproveitamento: Decimal       # fração do esperado que costuma ser colhida
-    origem_aproveitamento: str    # 'historico' ou 'ficha'
+    data_prevista: date           # pela ficha (plantio + ciclo); é quando o lote fica "pronto"
+    aproveitamento: Decimal       # fração do esperado que deve ser colhida (ver lotePlantio/previsao.py)
+    origem_aproveitamento: str    # 'modelo', 'historico' ou 'ficha'
     lotes_no_historico: int
     expectativa_ajustada: Decimal
+    expectativa_minima: Decimal   # faixa provável da colheita
+    expectativa_maxima: Decimal
+    data_colheita_estimada: date  # data prevista corrigida pelo histórico (atraso ou adiantamento)
+    janela_dias: int              # por quantos dias a colheita costuma se estender
 
     def como_dict(self):
         return asdict(self)
-
-
-def aproveitamento_da_cultura(cultura: Cultura) -> tuple[Decimal, str, int]:
-    """Quanto do esperado a cultura rende de verdade nesta estufa.
-
-    Aprende com as últimas colheitas encerradas (colhido / esperado). Sem histórico, usa a perda
-    padrão da ficha técnica. É a base que um modelo de ML pode substituir quando houver mais dados.
-    """
-    encerrados = (LotePlantio.objects.filter(cultura_id=cultura, status=Status.COLHIDO, expectativa_producao__gt=0)
-                  .annotate(colhido=Sum('colheita__quantidade_colhida'))
-                  .order_by('-data_prevista_colheita')[:LOTES_NO_HISTORICO])
-    pares = [(lote.colhido or Decimal(0), lote.expectativa_producao) for lote in encerrados]
-    if pares:
-        fator = sum(c for c, _ in pares) / sum(e for _, e in pares)
-        fator = min(max(fator, APROVEITAMENTO_MIN), APROVEITAMENTO_MAX)
-        return fator.quantize(TRES_CASAS), 'historico', len(pares)
-    perda = estoque.decimal(cultura.fator_perda_padrao_pct, 'perda padrão')
-    return (1 - perda / 100).quantize(TRES_CASAS), 'ficha', 0
 
 
 def estimar(cultura: Cultura, area_m2: Decimal, data_plantio: date) -> Estimativa:
@@ -68,12 +51,20 @@ def estimar(cultura: Cultura, area_m2: Decimal, data_plantio: date) -> Estimativ
     else:
         produtividade = estoque.decimal(cultura.produtividade_media_kg_m2, 'produtividade')
         expectativa = (area_m2 * produtividade).quantize(TRES_CASAS)
-    fator, origem, lotes = aproveitamento_da_cultura(cultura)
+    rendimento = previsao.preditor().prever(cultura, data_plantio, area_m2)
+    casas = Decimal('1') if cultura.unidade_base == Cultura.UnidadeBase.UN else TRES_CASAS
+    data_prevista = data_plantio + timedelta(days=cultura.tempo_medio_colheita)
+
+    def ajustada(fracao):
+        return (expectativa * Decimal(str(round(fracao, 4)))).quantize(casas)
+
     return Estimativa(
-        plantas=plantas, expectativa=expectativa, unidade=cultura.unidade_base,
-        data_prevista=data_plantio + timedelta(days=cultura.tempo_medio_colheita),
-        aproveitamento=fator, origem_aproveitamento=origem, lotes_no_historico=lotes,
-        expectativa_ajustada=(expectativa * fator).quantize(Decimal('1') if cultura.unidade_base == 'UN' else TRES_CASAS),
+        plantas=plantas, expectativa=expectativa, unidade=cultura.unidade_base, data_prevista=data_prevista,
+        aproveitamento=Decimal(str(round(rendimento.aproveitamento, 3))), origem_aproveitamento=rendimento.origem,
+        lotes_no_historico=rendimento.amostras, expectativa_ajustada=ajustada(rendimento.aproveitamento),
+        expectativa_minima=ajustada(rendimento.minimo), expectativa_maxima=ajustada(rendimento.maximo),
+        data_colheita_estimada=data_prevista + timedelta(days=rendimento.atraso_dias),
+        janela_dias=rendimento.janela_dias,
     )
 
 
