@@ -1,3 +1,4 @@
+from auditoria.mixins import AuditoriaCadastroMixin
 from django.db import transaction
 from rest_framework import viewsets
 
@@ -5,7 +6,7 @@ from .models import Mesa
 from .serializers import MesaSerializer
 
 
-class MesaViewSet(viewsets.ModelViewSet):
+class MesaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     queryset = Mesa.objects.all()
     serializer_class = MesaSerializer
 

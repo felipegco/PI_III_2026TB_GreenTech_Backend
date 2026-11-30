@@ -5,6 +5,7 @@ from django.db import transaction
 
 from estoque.models import Estoque
 from funcionarios.models import Funcionario
+from funcionarios.permissoes import eh_gestor
 from .models import LotePlantio, STATUS_EM_CULTIVO, STATUS_EM_ESTOQUE
 from .serializers import LotePlantioSerializer, RegistrarPerdaSerializer
 
@@ -88,11 +89,7 @@ class LotePlantioViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(lote).data)
 
     def destroy(self, request, *args, **kwargs):
-        is_superuser = request.user.is_superuser
-        is_gerente = request.user.groups.filter(name__iexact='gerente').exists()
-        is_admin = request.user.groups.filter(name__iexact='admin').exists()
-
-        if not (is_superuser or is_gerente or is_admin):
+        if not eh_gestor(request.user):
             return Response(
             {"error": "Acesso negado. Exclusivo para gerentes e administradores."},
             status=status.HTTP_403_FORBIDDEN

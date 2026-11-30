@@ -25,12 +25,15 @@ class BasePrevisao:
         return Insumo.objects.create(nome=nome, tipo='FE', unidade='kg', quantidade_atual=saldo,
                                      estoque_minimo=minimo)
 
+    # Histórico pronto para a previsão (sem passar pelo saldo): rótulo curto -> (tipo, sinal)
+    TIPOS = {'Entrada': ('ENTRADA_MANUAL', 1), 'Saída': ('SAIDA_MANUAL', -1), 'Perda': ('PERDA', -1),
+             'Ajuste': ('AJUSTE', 1)}
+
     def mov(self, insumo, tipo, quantidade, dias_atras):
-        mov = MovimentacaoInsumo.objects.create(insumo_id=insumo, funcionario_id=self.funcionario,
-                                                tipo_movimentacao=tipo, quantidade=quantidade)
-        quando = timezone.now() - timedelta(days=dias_atras)
-        MovimentacaoInsumo.objects.filter(pk=mov.pk).update(data_movimentacao=quando)
-        return mov
+        tipo, sinal = self.TIPOS[tipo]
+        return MovimentacaoInsumo.objects.create(
+            insumo_id=insumo, funcionario_id=self.funcionario, tipo_movimentacao=tipo,
+            quantidade=sinal * quantidade, data_movimentacao=timezone.now() - timedelta(days=dias_atras))
 
     def historico(self, insumo, dias, consumo_dia, compra):
         """Compra no primeiro dia e consumo diário constante; deixa o saldo coerente com as movimentações."""

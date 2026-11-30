@@ -14,6 +14,8 @@ from cultura.models import Cultura
 from estoque.models import Estoque
 from estufa.models import Estufa
 from funcionarios.models import Funcionario
+from auditoria.models import LogAuditoria
+from insumo import services as estoque
 from insumo.models import Insumo, MovimentacaoInsumo
 from lotePlantio.models import LotePlantio
 from mesa.models import Mesa
@@ -146,7 +148,7 @@ class Command(BaseCommand):
                           + ', '.join(u for _, _, _, u, _ in EQUIPE if u))
 
     def _limpar(self):
-        for modelo in (Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, Colheita, Estoque, MovimentacaoInsumo,
+        for modelo in (LogAuditoria, Alerta, DecisaoIrrigacao, RegistroIrrigacao, RegistroClima, Colheita, Estoque, MovimentacaoInsumo,
                        Insumo, LotePlantio, Mesa, Estufa, Cultura):
             modelo.objects.all().delete()
         # Funcionários ligados a um login (como o do admin) continuam existindo
@@ -257,9 +259,12 @@ class Command(BaseCommand):
             Estoque.objects.filter(pk=mov.pk).update(data_movimentacao=self._momento(dias_perda, 10))
 
     def _movimentar_insumo(self, insumo, tipo, quantidade, quando, motivo, quem='rafael.souza'):
-        mov = MovimentacaoInsumo.objects.create(insumo_id=insumo, funcionario_id=self._funcionario(quem),
-                                                tipo_movimentacao=tipo, quantidade=quantidade, motivo=motivo)
-        MovimentacaoInsumo.objects.filter(pk=mov.pk).update(data_movimentacao=quando)
+        """Pelo EstoqueService, como na tela: saldo, histórico e auditoria saem coerentes."""
+        usuario = self._funcionario(quem).usuario
+        if tipo in estoque.ENTRADAS:
+            estoque.registrar_entrada(insumo, quantidade, usuario=usuario, tipo=tipo, motivo=motivo, momento=quando)
+        else:
+            estoque.registrar_saida(insumo, quantidade, usuario=usuario, tipo=tipo, motivo=motivo, momento=quando)
 
     def _criar_insumos(self):
         """90 dias de compras e de consumo em dias úteis, base da previsão de fim de estoque (RF09)."""
@@ -273,8 +278,8 @@ class Command(BaseCommand):
             for dias_atras in range(HISTORICO_INSUMOS_DIAS, 0, -1):
                 if dias_atras in compras:
                     saldo += compras[dias_atras]
-                    self._movimentar_insumo(insumo, 'Entrada', compras[dias_atras], self._momento(dias_atras, 7),
-                                            'Compra (nota fiscal)', quem='carla.mendes')
+                    self._movimentar_insumo(insumo, estoque.Tipo.ENTRADA_NOTA, compras[dias_atras],
+                                            self._momento(dias_atras, 7), 'Compra (nota fiscal)', quem='carla.mendes')
                 if self._dia(dias_atras).weekday() >= 5:
                     continue  # sem preparo de solução no fim de semana
                 # Consumo cresce em linha reta do início ao fim do histórico, com variação do dia a dia
@@ -283,14 +288,11 @@ class Command(BaseCommand):
                 if usado <= 0:
                     continue
                 saldo -= usado
-                self._movimentar_insumo(insumo, 'Saída', usado, self._momento(dias_atras, 9),
+                self._movimentar_insumo(insumo, estoque.Tipo.SAIDA_MANUAL, usado, self._momento(dias_atras, 9),
                                         'Preparo da solução nutritiva' if tipo == 'FE' else 'Uso nas mesas')
             if nome == 'Óleo de Neem' and saldo > 0.5:
-                saldo -= 0.5
-                self._movimentar_insumo(insumo, 'Perda', 0.5, self._momento(18, 15),
+                self._movimentar_insumo(insumo, estoque.Tipo.PERDA, 0.5, self._momento(18, 15),
                                         'Frasco danificado no transporte', quem='bruna.lima')
-            insumo.quantidade_atual = round(saldo, 2)
-            insumo.save()
 
     def _eventos(self):
         """Anomalias planejadas: (mesas, início, fim, efeito). As do fim do período ficam com alerta ativo."""

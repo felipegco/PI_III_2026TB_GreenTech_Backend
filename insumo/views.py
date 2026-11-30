@@ -1,11 +1,19 @@
-from rest_framework import viewsets, status
+from django.db import transaction
+from django.utils.dateparse import parse_date
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.db import transaction
 
+from auditoria.mixins import AuditoriaCadastroMixin
+from funcionarios.permissoes import eh_gestor
+from GrennTech_backend.regras import RegraDeNegocio
+from . import services as estoque
 from .models import Insumo, MovimentacaoInsumo
 from .previsao import previsoes
 from .serializers import InsumoSerializer, MovimentacaoInsumoSerializer, PrevisaoEstoqueSerializer
+
+Tipo = MovimentacaoInsumo.Tipo
 
 
 class PrevisaoEstoqueView(APIView):
@@ -26,121 +34,81 @@ class PrevisaoEstoqueView(APIView):
         return Response(PrevisaoEstoqueSerializer(resultado, many=True).data)
 
 
-class InsumoViewSet(viewsets.ModelViewSet):
+class InsumoViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     queryset = Insumo.objects.all().order_by('nome')
     serializer_class = InsumoSerializer
 
+    @transaction.atomic
+    def perform_create(self, serializer):
+        saldo_inicial = serializer.validated_data.pop('saldo_inicial', None)
+        super().perform_create(serializer)
+        if saldo_inicial:
+            estoque.registrar_entrada(serializer.instance, saldo_inicial, usuario=self.request.user,
+                                      motivo='Saldo inicial do cadastro')
+
+    def perform_update(self, serializer):
+        serializer.validated_data.pop('saldo_inicial', None)
+        super().perform_update(serializer)
+
     def destroy(self, request, *args, **kwargs):
-        is_superuser = request.user.is_superuser
-        is_gerente = request.user.groups.filter(name__iexact='gerente').exists()
-        is_admin = request.user.groups.filter(name__iexact='admin').exists()
-
-        if not (is_superuser or is_gerente or is_admin):
-            return Response(
-                {"error": "Acesso negado. Apenas gerentes e administradores podem excluir insumos."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
+        if not eh_gestor(request.user):
+            raise RegraDeNegocio('Apenas gerentes e administradores podem excluir insumos.', status.HTTP_403_FORBIDDEN)
         insumo = self.get_object()
-        if insumo.quantidade_atual != 0:
-            return Response(
-                {"error": f"Só é possível excluir um insumo com saldo zerado. "
-                          f"'{insumo.nome}' possui atualmente {insumo.quantidade_atual} "
-                          f"{insumo.unidade} em estoque. Zere o saldo (ajustando ou excluindo "
-                          f"as movimentações) antes de excluir o cadastro."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
+        if insumo.movimentacoes.exists():
+            raise RegraDeNegocio(f'"{insumo.nome}" já tem movimentações no histórico e não pode ser excluído.')
         return super().destroy(request, *args, **kwargs)
 
 
-class MovimentacaoInsumoViewSet(viewsets.ModelViewSet):
-    queryset = MovimentacaoInsumo.objects.all().order_by('-data_movimentacao')
+class MovimentacaoInsumoViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Histórico imutável. GET com ?insumo=&tipo=A,B&funcionario=&inicio=AAAA-MM-DD&fim=AAAA-MM-DD.
+    POST lança entrada, saída, perda ou ajuste manual; POST {id}/estornar/ desfaz um lançamento.
+    """
+    queryset = MovimentacaoInsumo.objects.all()
     serializer_class = MovimentacaoInsumoSerializer
+    # Sem cargo de gestor, o funcionário só lança o que consumiu ou perdeu
+    TIPOS_DE_QUALQUER_UM = (Tipo.SAIDA_MANUAL, Tipo.PERDA)
 
-    ENTRADA_TIPOS = ('ENTRADA', 'AJUSTE')
-    SAIDA_TIPOS = ('SAIDA', 'SAÍDA', 'PERDA')
+    def get_queryset(self):
+        filtros = self.request.query_params
+        queryset = MovimentacaoInsumo.objects.select_related('insumo_id', 'funcionario_id', 'estornada_por')
+        if filtros.get('insumo'):
+            queryset = queryset.filter(insumo_id=filtros['insumo'])
+        if filtros.get('tipo'):
+            queryset = queryset.filter(tipo_movimentacao__in=filtros['tipo'].split(','))
+        if filtros.get('funcionario'):
+            queryset = queryset.filter(funcionario_id=filtros['funcionario'])
+        if parse_date(filtros.get('inicio') or ''):
+            queryset = queryset.filter(data_movimentacao__date__gte=filtros['inicio'])
+        if parse_date(filtros.get('fim') or ''):
+            queryset = queryset.filter(data_movimentacao__date__lte=filtros['fim'])
+        return queryset
 
-    @staticmethod
-    def _is_admin_ou_gerente(user):
-        if user.is_superuser:
-            return True
-        return user.groups.filter(name__iexact='gerente').exists() or \
-            user.groups.filter(name__iexact='admin').exists()
-
-    @transaction.atomic
     def create(self, request, *args, **kwargs):
-        from funcionarios.models import Funcionario
-        dados = request.data.copy()
-
-        tipo_solicitado = str(dados.get('tipo_movimentacao', '')).strip().upper()
-
-        # Usuários sem cargo de gerente/admin só podem lançar saídas de estoque.
-        if not self._is_admin_ou_gerente(request.user) and tipo_solicitado not in self.SAIDA_TIPOS:
-            return Response(
-                {"error": "Acesso negado. Apenas gerentes e administradores podem lançar "
-                          "movimentações de entrada, ajuste ou perda. Usuários comuns só podem "
-                          "registrar saídas de estoque."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        funcionario = Funcionario.do_usuario(request.user)
-        if funcionario:
-            dados['funcionario_id'] = funcionario.id
-
-        serializer = self.get_serializer(data=dados)
+        serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        dados = serializer.validated_data
+        tipo = dados['tipo_movimentacao']
+        if tipo not in self.TIPOS_DE_QUALQUER_UM and not eh_gestor(request.user):
+            raise RegraDeNegocio('Apenas gerentes e administradores lançam entradas e ajustes. '
+                                 'Os demais usuários registram saídas e perdas.', status.HTTP_403_FORBIDDEN)
 
-        tipo = serializer.validated_data['tipo_movimentacao'].upper()
-        qtd = serializer.validated_data['quantidade']
-        insumo = serializer.validated_data['insumo_id']
+        comum = dict(usuario=request.user, motivo=dados.get('motivo') or '')
+        if tipo == Tipo.AJUSTE:
+            movimento = estoque.ajustar(dados['insumo_id'], dados['quantidade'], **comum,
+                                        observacoes=dados.get('observacoes'))
+        elif tipo in estoque.ENTRADAS:
+            movimento = estoque.registrar_entrada(dados['insumo_id'], dados['quantidade'], tipo=tipo, **comum,
+                                                  observacoes=dados.get('observacoes'))
+        else:
+            movimento = estoque.registrar_saida(dados['insumo_id'], dados['quantidade'], tipo=tipo, **comum,
+                                                observacoes=dados.get('observacoes'))
+        return Response(self.get_serializer(movimento).data, status=status.HTTP_201_CREATED)
 
-        if tipo in self.ENTRADA_TIPOS:
-            insumo.quantidade_atual += qtd
-        elif tipo in self.SAIDA_TIPOS:
-            if insumo.quantidade_atual < qtd:
-                return Response(
-                    {"error": f"O insumo possui apenas {insumo.quantidade_atual} em estoque."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            insumo.quantidade_atual -= qtd
-        insumo.save()
-
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
-
-    @transaction.atomic
-    def destroy(self, request, *args, **kwargs):
-        # Apenas gerentes e administradores podem apagar histórico de movimentação.
-        if not self._is_admin_ou_gerente(request.user):
-            return Response(
-                {"error": "Acesso negado. Apenas gerentes e administradores podem excluir "
-                          "movimentações do histórico."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        movimentacao = self.get_object()
-        insumo = movimentacao.insumo_id
-        tipo = (movimentacao.tipo_movimentacao or '').strip().upper()
-        qtd = movimentacao.quantidade
-
-        # Desfaz no estoque exatamente o efeito que esta movimentação causou,
-        # para que apagar o histórico nunca deixe a quantidade do insumo
-        # "órfã" (sem nenhuma movimentação que a justifique).
-        if tipo in self.ENTRADA_TIPOS:
-            nova_quantidade = insumo.quantidade_atual - qtd
-            if nova_quantidade < 0:
-                return Response(
-                    {"error": f"Não é possível excluir: o insumo já teve {qtd} unidades "
-                              f"consumidas em movimentações posteriores. Estoque atual: "
-                              f"{insumo.quantidade_atual}."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            insumo.quantidade_atual = nova_quantidade
-        elif tipo in self.SAIDA_TIPOS:
-            insumo.quantidade_atual += qtd
-
-        insumo.save()
-
-        return super().destroy(request, *args, **kwargs)
+    @action(detail=True, methods=['post'])
+    def estornar(self, request, pk=None):
+        if not eh_gestor(request.user):
+            raise RegraDeNegocio('Apenas gerentes e administradores estornam movimentações.',
+                                 status.HTTP_403_FORBIDDEN)
+        estorno = estoque.estornar(self.get_object(), usuario=request.user, motivo=request.data.get('motivo', ''))
+        return Response(self.get_serializer(estorno).data, status=status.HTTP_201_CREATED)

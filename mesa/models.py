@@ -19,7 +19,7 @@ class Mesa(models.Model):
         return self.lotes_plantio.filter(status='AT').order_by('-data_plantio', '-id').first()
 
     def __str__(self):
-        return f"{self.identificacao} - {self.estufa.nome_setor}"
+        return f"{self.identificacao} - {self.estufa.nome_setor}" if self.estufa else self.identificacao
 
     class Meta:
         db_table = 'mesa'

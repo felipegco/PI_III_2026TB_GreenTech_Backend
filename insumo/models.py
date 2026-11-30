@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 from funcionarios.models import Funcionario
 
 
@@ -7,13 +8,15 @@ class Insumo(models.Model):
         FERTILIZANTE = 'FE', 'Fertilizante'
         DEFENSIVO = 'DF', 'Defensivo agrícola'
         SUBSTRATO = 'SB', 'Substrato'
+        MUDA = 'MU', 'Muda ou semente'
         OUTRO = 'OU', 'Outro'
 
     nome = models.CharField(max_length=150)
     tipo = models.CharField(max_length=2, choices=TipoInsumo.choices, default=TipoInsumo.OUTRO)
     unidade = models.CharField(max_length=20)
-    quantidade_atual = models.FloatField(default=0.0)
-    estoque_minimo = models.FloatField(default=0.0)
+    # Saldo: só o EstoqueService (insumo/services.py) altera, sempre junto de uma MovimentacaoInsumo
+    quantidade_atual = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    estoque_minimo = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     validade = models.DateField(blank=True, null=True)
     fornecedor = models.CharField(max_length=150, blank=True, null=True)
 
@@ -25,23 +28,48 @@ class Insumo(models.Model):
 
 
 class MovimentacaoInsumo(models.Model):
-    insumo_id = models.ForeignKey(Insumo, on_delete=models.CASCADE, related_name='movimentacoes')
-    funcionario_id = models.ForeignKey(Funcionario, on_delete=models.CASCADE)
-    data_movimentacao = models.DateTimeField(auto_now_add=True)
+    """Histórico imutável do saldo: nada se edita ou apaga, um engano se corrige com estorno."""
 
-    MOVIMENTACAO_CHOICES = [
-        ('Entrada', 'Entrada'),
-        ('Saída', 'Saída'),
-        ('Perda', 'Perda'),
-        ('Ajuste', 'Ajuste'),
-    ]
-    tipo_movimentacao = models.CharField(max_length=15, choices=MOVIMENTACAO_CHOICES)
-    quantidade = models.FloatField()
+    class Tipo(models.TextChoices):
+        ENTRADA_NOTA = 'ENTRADA_NOTA', 'Entrada por nota fiscal'
+        ENTRADA_MANUAL = 'ENTRADA_MANUAL', 'Entrada manual'
+        SAIDA_PLANTIO = 'SAIDA_PLANTIO', 'Baixa no plantio'
+        SAIDA_MANUTENCAO = 'SAIDA_MANUTENCAO', 'Baixa de manejo'
+        SAIDA_MANUAL = 'SAIDA_MANUAL', 'Saída manual'
+        PERDA = 'PERDA', 'Perda'
+        AJUSTE = 'AJUSTE', 'Ajuste de inventário'
+        ESTORNO = 'ESTORNO', 'Estorno'
+
+    insumo_id = models.ForeignKey(Insumo, on_delete=models.PROTECT, related_name='movimentacoes')
+    funcionario_id = models.ForeignKey(Funcionario, on_delete=models.SET_NULL, null=True, blank=True)
+    data_movimentacao = models.DateTimeField(default=timezone.now, db_index=True)
+    tipo_movimentacao = models.CharField(max_length=20, choices=Tipo.choices)
+    # Com sinal: entrada positiva, saída negativa; ajuste e estorno podem ser dos dois
+    quantidade = models.DecimalField(max_digits=12, decimal_places=3)
+    saldo_apos = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    # O que causou a movimentação (ex.: 'lote' 12, 'nota' 3)
+    origem_tipo = models.CharField(max_length=30, blank=True, default='')
+    origem_id = models.PositiveBigIntegerField(null=True, blank=True)
+    estorno_de = models.OneToOneField('self', on_delete=models.RESTRICT, null=True, blank=True,
+                                      related_name='estornada_por')
     motivo = models.TextField(blank=True, null=True)
     observacoes = models.TextField(blank=True, null=True)
 
     class Meta:
         db_table = 'movimentacao_insumo'
+        ordering = ['-data_movimentacao', '-id']
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise PermissionError('Movimentação de estoque não pode ser alterada; faça um estorno.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError('Movimentação de estoque não pode ser excluída; faça um estorno.')
+
+    def __str__(self):
+        return f'{self.get_tipo_movimentacao_display()} {self.quantidade:+} {self.insumo_id}'
+
 
 class PrevisaoEstoque(models.Model):
     """Última previsão de fim de estoque de um insumo (RF09). Recalculada quando o insumo se movimenta."""

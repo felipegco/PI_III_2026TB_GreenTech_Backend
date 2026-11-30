@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     'authentication',
     'alerta',
     'configuracao',
+    'auditoria',
 ]
 
 MIDDLEWARE = [
@@ -167,6 +168,8 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    # RegraDeNegocio (services) vira 400 com {"error": mensagem}
+    'EXCEPTION_HANDLER': 'GrennTech_backend.regras.tratar_excecao',
 }
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

@@ -1,7 +1,7 @@
 """
 Previsão de fim de estoque dos insumos (RF09).
 
-Para cada insumo monta a série diária de consumo (Saída + Perda) e projeta os próximos dias:
+Para cada insumo monta a série diária de consumo (baixas, saídas e perdas) e projeta os próximos dias:
 - Prophet, quando há histórico suficiente: separa tendência e sazonalidade semanal, então um
   consumo em alta antecipa a data de esgotamento;
 - média móvel dos últimos dias, como contingência para histórico curto ou Prophet indisponível;
@@ -18,6 +18,7 @@ from django.db.models import Max, Q
 from django.utils import timezone
 
 from .models import Insumo, PrevisaoEstoque
+from .services import CONSUMO as TIPOS_CONSUMO
 
 JANELA_DIAS = 180            # histórico usado no ajuste
 HORIZONTE_DIAS = 365         # até onde a previsão procura o esgotamento
@@ -26,9 +27,7 @@ MIN_CONSUMOS_PROPHET = 5     # dias com consumo registrado
 JANELA_MEDIA_MOVEL = 28
 JANELA_PERCENTUAL = 90       # o percentual compara o saldo com o maior saldo desse período
 
-CONSUMO = Q(tipo_movimentacao__iexact='saída') | Q(tipo_movimentacao__iexact='saida') | \
-    Q(tipo_movimentacao__iexact='perda')
-ENTRADAS = ('ENTRADA', 'AJUSTE')
+CONSUMO = Q(tipo_movimentacao__in=TIPOS_CONSUMO)
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +57,7 @@ def serie_consumo(insumo, hoje=None):
     for mov in movimentos.filter(CONSUMO):
         dia = _dia_local(mov.data_movimentacao)
         if dia in serie:
-            serie[dia] += float(mov.quantidade)
+            serie[dia] += -float(mov.quantidade)  # saídas são gravadas com sinal negativo
     return serie
 
 
@@ -131,9 +130,7 @@ def percentual_restante(insumo, hoje=None):
     for mov in insumo.movimentacoes.order_by('-data_movimentacao', '-id'):
         if _dia_local(mov.data_movimentacao) < limite:
             break
-        tipo = (mov.tipo_movimentacao or '').strip().upper()
-        efeito = mov.quantidade if tipo in ENTRADAS else -mov.quantidade
-        saldo -= efeito
+        saldo -= float(mov.quantidade)  # a quantidade já tem o sinal do efeito no saldo
         maior = max(maior, saldo)
     if maior <= 0:
         return 0.0

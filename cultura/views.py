@@ -4,12 +4,13 @@ from django.db.models import (Case, Count, ExpressionWrapper, F, FloatField, Int
                               Sum, Value, When)
 from django.db.models.functions import Coalesce
 
+from auditoria.mixins import AuditoriaCadastroMixin
 from lotePlantio.models import STATUS_EM_CULTIVO, LotePlantio
 from .models import Cultura
 from .serializers import CulturaSerializer
 
 
-class CulturaViewSet(viewsets.ModelViewSet):
+class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     serializer_class = CulturaSerializer
 
     def get_queryset(self):
