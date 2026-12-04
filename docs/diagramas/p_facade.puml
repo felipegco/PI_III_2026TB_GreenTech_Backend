@@ -1,0 +1,25 @@
+@startuml
+!include _skin.iuml
+left to right direction
+hide empty members
+class "LotePlantioViewSet.create" as V
+package "lotePlantio/services.py  <<Facade>>" {
+  class LoteService {
+    +criar_lote(cultura, mesa, area_m2, data, usuario)
+  }
+}
+class Cultura
+class "estimar()\n(Preditor)" as E
+class "area_disponivel(mesa)" as AD
+class "EstoqueService\n(expandir, faltantes, registrar_saida)" as ES
+class LotePlantio
+class "auditoria.registrar()" as AU
+V --> LoteService : uma chamada
+LoteService --> Cultura : ficha técnica
+LoteService --> E : plantas, produção, data
+LoteService --> AD : capacidade da mesa
+LoteService --> ES : baixa dos insumos
+LoteService --> LotePlantio : create
+LoteService --> AU : log imutável
+note bottom of LoteService : @transaction.atomic + select_for_update:\nou tudo é gravado, ou nada.
+@enduml

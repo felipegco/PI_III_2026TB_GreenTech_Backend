@@ -1,0 +1,74 @@
+@startuml
+!include _skin.iuml
+hide empty methods
+skinparam linetype ortho
+package "Estoque de insumos e notas fiscais" {
+class Insumo {
+  nome : str
+  tipo : TipoInsumo
+  unidade : str
+  quantidade_atual : Decimal
+  estoque_minimo : Decimal
+  +eh_mistura() : bool
+}
+class InsumoComponente {
+  quantidade_por_unidade : Decimal
+}
+class MovimentacaoInsumo <<imutável>> {
+  tipo_movimentacao : Tipo
+  quantidade : Decimal
+  saldo_apos : Decimal
+  origem_tipo : str
+  motivo : str
+}
+class PrevisaoEstoque {
+  modelo : PROPHET | MEDIA_MOVEL | SEM_CONSUMO
+  consumo_medio_diario : float
+  data_esgotamento : date
+  data_estoque_minimo : date
+}
+class NotaFiscalImportada {
+  chave_acesso : str
+  numero / serie : str
+  cnpj_fornecedor : str
+  data_emissao : date
+  valor_total : Decimal
+  origem : XML | DANFE | TEXTO
+}
+class EstoqueService <<service>> {
+  +registrar_entrada(insumo, qtd, ...)
+  +registrar_saida(insumo, qtd, ...)
+  +expandir(insumo, qtd) : list
+  +faltantes(necessidades) : list
+  +estornar(movimento, motivo)
+}
+class RascunhoNotaBuilder <<builder>> {
+  +com_cabecalho(dados) : self
+  +com_itens(itens) : self
+  +sugerir_insumos() : self
+  +converter_embalagens() : self
+  +construir() : RascunhoNota
+}
+}
+package "Produto colhido e vendas" {
+class ProdutoEstoque {
+  saldo : Decimal
+}
+class MovimentoProduto <<imutável>> {
+  tipo : Tipo
+  quantidade : Decimal
+  saldo_apos : Decimal
+  justificativa : str
+}
+}
+Insumo "1" *-- "0..*" InsumoComponente : mistura
+InsumoComponente "0..*" --> "1" Insumo : componente
+Insumo "1" -- "0..*" MovimentacaoInsumo
+Insumo "1" -- "0..1" PrevisaoEstoque
+NotaFiscalImportada "1" ..> "1..*" MovimentacaoInsumo : origina
+EstoqueService ..> MovimentacaoInsumo
+RascunhoNotaBuilder ..> NotaFiscalImportada : prepara
+ProdutoEstoque "1" *-- "0..*" MovimentoProduto
+MovimentoProduto --> "0..1" Colheita : origem
+class Colheita <<ver Figura B.4>>
+@enduml

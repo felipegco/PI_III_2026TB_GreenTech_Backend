@@ -1,0 +1,25 @@
+@startuml
+!include _skin.iuml
+package "Back-end: leitura recebida" {
+class "RegistroClimaViewSet\n<<Subject>>" as V {
+  +perform_create(serializer)
+}
+interface "Observador da leitura\n<<Observer>>\nf(leitura) -> None" as O
+class "gerar_alertas\n(AlertaService)" as A
+class "ao_receber_leitura\n(ServicoIrrigacaoIA)" as I
+V o--> "1..*" O : observadores
+A ..|> O
+I ..|> O
+}
+package "Front-end: reatividade Vue" {
+class "usePendencias.estado\n<<reactive, Subject>>" as P {
+  manejos, colheitas, alertas
+  +atualizar()
+}
+class "AppSidebar\n(contadores do menu)\n<<Observer>>" as S
+class "ProducaoView, ColheitasView,\nAlertasView, LoteDetalheView" as M
+P <.. S : lê (dependência reativa:\nrenderiza de novo ao mudar)
+M --> P : atualizar() após aplicar manejo,\ncolher ou resolver alerta
+}
+A -[hidden]down- P
+@enduml

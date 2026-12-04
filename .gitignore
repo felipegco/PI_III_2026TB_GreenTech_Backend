@@ -44,3 +44,5 @@ db.sqlite3-journal
 # Aqui guardaremos senhas e chaves no futuro
 .env
 .env.local
+
+docs/diagramas/*.png

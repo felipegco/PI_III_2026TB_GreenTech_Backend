@@ -1,0 +1,31 @@
+@startuml
+!include _skin.iuml
+autonumber
+participant "Tela (Vue)" as T
+participant "router.beforeEach\n(handler 1)" as R
+participant "apiClient: interceptor\nde requisição (handler 2)" as I
+participant "DRF: JWTAuthentication\n(handler 3)" as J
+participant "DRF: permissões por cargo\n(handler 4)" as P
+participant "ViewSet" as V
+participant "apiClient: interceptor\nde resposta (handler 5)" as IR
+T -> R : navegar(rota)
+alt rota exige login e não há sessão
+  R --> T : redireciona para /login (interrompe)
+else segue
+  R -> I : requisição
+  I -> J : + Authorization: Bearer <access>
+  alt token inválido ou expirado
+    J --> IR : 401
+    IR -> IR : renova com o refresh e repete\n(fila para requisições simultâneas)
+  else autenticado
+    J -> P : usuário
+    alt cargo sem permissão
+      P --> IR : 403
+    else permitido
+      P -> V : executa
+      V --> IR : 2xx
+    end
+  end
+  IR --> T : dados ou mensagem de erro legível
+end
+@enduml

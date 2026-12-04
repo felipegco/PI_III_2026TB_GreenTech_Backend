@@ -1,0 +1,37 @@
+@startuml
+!include _skin.iuml
+hide empty description
+state "Em cultivo  (status = AT)" as AT {
+  state "Crescendo" as CR
+  state "Pronto para colher" as PR
+  state "Em colheita" as EC
+  CR : do / monitorarClima()
+  CR : do / sugerirManejos()
+  PR : (situação derivada da data, não gravada)
+  PR : do / sinalizarColheita()
+  EC : (ordem de colheita PENDENTE)
+  EC : colheitaRegistrada(q) [q > 0] / registrarEntradaProduto(q)
+  [*] --> CR
+  CR --> PR : when(hoje >= data_prevista_colheita)
+  CR --> EC : colheitaRegistrada(q) [q > 0] / abrirOrdem()
+  PR --> EC : colheitaRegistrada(q) [q > 0] / abrirOrdem()
+  EC --> PR : ordemCancelada(motivo)\n[hoje >= data_prevista_colheita]
+  EC --> CR : ordemCancelada(motivo)\n[hoje < data_prevista_colheita]
+}
+AT : entry / reservarArea(mesa, area_m2)
+AT : perdaRegistrada(q) [q < esperadoRestante] / abaterEsperado(q)
+AT : manejoAplicado(insumo, q) / baixarEstoque(insumo, q)
+AT : manejoPulado(motivo) / registrarPulo(motivo)
+state "Colhido  (status = CO)" as CO
+CO : entry / liberarArea()
+CO : entry / calcularPerdaFinal()
+state "Perdido  (status = PE)" as PE
+PE : entry / liberarArea()
+PE : entry / cancelarOrdemAberta()
+
+[*] --> AT : plantioRegistrado(cultura, mesa, area) [G1: area <= areaDisponivel(mesa)]\n[G2: insumos do plantio suficientes] / baixarInsumosDoPlantio()
+EC --> CO : ordemEncerrada() [G3: colhido > 0]
+AT --> PE : perdaRegistrada(q) [G4: total ou (q >= esperadoRestante\ne confirmarEncerramento)]
+CO --> [*]
+PE --> [*]
+@enduml

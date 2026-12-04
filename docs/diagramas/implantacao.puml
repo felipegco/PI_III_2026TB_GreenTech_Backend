@@ -1,0 +1,47 @@
+@startuml
+!include _skin.iuml
+left to right direction
+node "Estação do Operador\n<<device>>\nnotebook, tablet ou celular" as EST {
+  node "Navegador\n<<execution environment>>" as NAV {
+    artifact "greentech-frontend.bundle\n(SPA Vue 3)" as SPA1
+  }
+}
+node "Mesa de Cultivo\n<<device>> ESP32-WROOM-32\n(no MVP: simulador)" as ESP {
+  node "ESP-IDF / FreeRTOS\n<<execution environment>>" as RTOS {
+    artifact "greentech-sensor.bin" as FW
+    artifact "cert-mqtt-tls.pem" as CERT
+  }
+}
+node "Gateway de Borda\n<<device>> Raspberry Pi 4\n(contingência)" as GW {
+  node "Docker Engine ARM64\n<<execution environment>>" as DGW {
+    artifact "mosquitto.conf" as MQ
+    artifact "spool-offline.sqlite" as SPOOL
+    artifact "modelo_irrigacao.joblib\n(réplica)" as JOB2
+  }
+}
+node "Servidor de Aplicação\n<<device>> Linux x86_64 (nuvem)" as APP {
+  node "Contêiner python:3.12-slim\n<<execution environment>>" as PY {
+    artifact "greentech_backend\n(Django 4.2 + DRF)" as BE
+    artifact "modelo_irrigacao.joblib" as JOB
+    artifact "simular_leituras\n(comando do MVP)" as SIM
+  }
+  node "Contêiner node:20\n<<execution environment>>" as NODE {
+    artifact "greentech-frontend.bundle\n(servido na 5173)" as SPA2
+  }
+}
+node "Servidor de Banco\n<<device>> Linux x86_64 (nuvem)" as DBS {
+  node "Contêiner postgres:16-alpine\n<<execution environment>>" as PG {
+    database "greentech_db\n(volume pgdata)" as DB
+  }
+  artifact "backup diário\n(pg_dump, 7 dias)" as BKP
+}
+node "Open-Meteo\n<<external>>" as OM
+node "Provedor de LLM\n<<external>>" as LLM
+
+ESP --> GW : <<MQTT 3.1.1 / TLS>>\nQoS 1, assíncrono
+GW --> APP : <<HTTPS/REST>>\nAuthorization: Api-Key
+EST --> APP : <<HTTPS/REST>>\nJWT Bearer
+APP --> DBS : <<TCP 5432 / TLS>>
+APP --> OM : <<HTTPS>> previsão de chuva\n(cache de 1 h)
+APP --> LLM : <<HTTPS/REST>>\nchave em variável de ambiente
+@enduml

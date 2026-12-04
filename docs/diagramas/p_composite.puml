@@ -1,0 +1,35 @@
+@startuml
+!include _skin.iuml
+hide empty members
+abstract class "Componente Vue\n(render, props, slots)" as C
+class App
+class PageLayout
+class AppSidebar
+class DashHeader
+class AppFooter
+class ToastContainer
+class ChatAssistantModal
+class MobileMenuButton
+class WeatherWidget
+class "ProducaoView" as PV
+class LoteCard
+class ManejoModal
+C <|-- App
+C <|-- PageLayout
+C <|-- AppSidebar
+C <|-- DashHeader
+C <|-- AppFooter
+C <|-- PV
+C <|-- LoteCard
+App *-- PageLayout
+App *-- ToastContainer
+App *-- ChatAssistantModal
+PageLayout *-- AppSidebar
+PageLayout *-- DashHeader
+PageLayout *-- AppFooter
+PageLayout o-- PV : <slot>
+DashHeader *-- MobileMenuButton
+DashHeader *-- WeatherWidget
+PV *-- "0..*" LoteCard
+PV *-- ManejoModal
+@enduml

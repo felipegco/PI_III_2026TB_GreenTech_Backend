@@ -1,0 +1,35 @@
+@startuml
+!include _skin.iuml
+abstract class "rest_framework.mixins\n(CreateModelMixin, UpdateModelMixin,\nDestroyModelMixin)" as M {
+  +create(request)  <<método-modelo>>
+  +update(request)  <<método-modelo>>
+  +destroy(request) <<método-modelo>>
+  #perform_create(serializer)  <<gancho>>
+  #perform_update(serializer)  <<gancho>>
+  #perform_destroy(instance)   <<gancho>>
+}
+class AuditoriaCadastroMixin {
+  #perform_create(serializer)
+  #perform_update(serializer)
+  #perform_destroy(instance)
+  -_rotulo(objeto)
+}
+class InsumoViewSet
+class CulturaViewSet
+class EstufaViewSet
+class MesaViewSet
+M <|-- AuditoriaCadastroMixin
+AuditoriaCadastroMixin <|-- InsumoViewSet
+AuditoriaCadastroMixin <|-- CulturaViewSet
+AuditoriaCadastroMixin <|-- EstufaViewSet
+AuditoriaCadastroMixin <|-- MesaViewSet
+note right of M
+  create(): valida → perform_create() → 201
+  O passo fixo (validar, responder) fica na classe-base;
+  só o gancho muda.
+end note
+note right of AuditoriaCadastroMixin
+  Gancho sobrescrito: salva e grava LogAuditoria
+  com o antes e o depois, na mesma transação.
+end note
+@enduml

@@ -1,0 +1,52 @@
+@startuml
+!include _skin.iuml
+autonumber "0."
+actor "Operador" as OP
+participant "ColheitasView\n(Vue)" as FE
+participant "ColheitaViewSet" as V
+participant "IsAuthenticated" as U
+participant "ColheitaService" as CS
+participant "OrdemColheita" as OC
+participant "Colheita" as CO
+participant "estoque.services" as EP
+participant "LogAuditoria" as LA
+participant "LotePlantio" as LP
+
+OP -> FE : informa total colhido\n(e embalagem, se houver)
+FE -> V : POST /api/colheita/\n(lote, quantidade, encerrar)
+activate V
+V -> U : has_permission(request)
+U --> V : True
+V -> CS : abrir_ordem(lote, usuario)
+activate CS
+alt já existe ordem PENDENTE
+  CS --> V : ordem existente
+else lote em cultivo
+  CS -> OC : create(data_prevista)
+  CS -> LA : registrar(COLHEITA, "abriu")
+  CS --> V : nova ordem
+end
+deactivate CS
+V -> CS : registrar_colheita(ordem, quantidade, unidade_venda)
+activate CS
+CS -> CS : converter(unidade_venda, quantidade)
+alt quantidade <= 0 ou data fora do período
+  CS --> V : RegraDeNegocio (400)
+else válido
+  CS -> CO : create(quantidade_colhida, quantidade_unidades)
+  CS -> EP : entrada_da_colheita(cultura, quantidade)
+  CS -> LA : registrar(COLHEITA, "colheu")
+end
+opt encerrar == True
+  CS -> CS : encerrar_ordem(ordem)
+  CS -> OC : esperado, colhido, perda = esperado − colhido
+  CS -> LP : status = COLHIDO
+  CS -> LA : registrar(COLHEITA, "encerrou", perda %)
+end
+CS --> V : colheita
+deactivate CS
+V --> FE : 201 Created
+deactivate V
+FE --> OP : saldo do produto e perda calculada
+note over CS, LP : abrir_ordem e registrar_colheita são @transaction.atomic\n(com select_for_update): se um passo falha, nada daquela etapa é gravado.
+@enduml

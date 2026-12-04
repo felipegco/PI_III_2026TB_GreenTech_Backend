@@ -1,0 +1,57 @@
+@startuml
+!include _skin.iuml
+autonumber "0."
+participant "Sensor IoT\n(simulador)" as SENS
+participant "RegistroClimaViewSet" as V
+participant "HasAPIKey" as K
+participant "RegistroClima" as RC
+participant "AlertaService" as AS
+participant "Alerta" as AL
+participant "ServicoIrrigacaoIA" as IA
+participant "ModoIrrigacao" as MO
+participant "DecisaoIrrigacao" as DE
+participant "RegistroIrrigacao" as RI
+
+SENS -> V : POST /api/clima/receber_dados_iot/\n(Api-Key, leitura)
+activate V
+V -> K : has_permission(request)
+K --> V : True
+V -> RC : save(leitura)
+activate RC
+RC --> V : leitura
+deactivate RC
+V -> AS : gerar_alertas(leitura)
+activate AS
+AS -> AS : faixa_da_mesa(mesa)
+AS -> AS : avaliar_leitura(leitura, faixa) : anomalias
+AS -> AL : objects.filter(mesa, ATIVO, fora de anomalias)\n.update(normalizado_em = agora)
+note right of AL : voltou à faixa: só marca "normalizado";\na equipe resolve (nada automático)
+loop para cada anomalia (temperatura, umidade, umidade do solo)
+  AS -> AL : objects.filter(mesa, parametro, ATIVO).first()
+  alt existe alerta ativo
+    AS -> AL : save(valor_lido, normalizado_em = None)
+  else não existe
+    AS -> AL : objects.create(gravidade, faixa_esperada, acao_sugerida)
+  end
+end
+deactivate AS
+V -> IA : ao_receber_leitura(leitura)
+activate IA
+opt leitura com umidade do solo e mesa com válvula
+  IA -> IA : faixa_solo_da_mesa(mesa)
+  IA -> IA : decidir_mesa(mesa, previsao_chuva)
+  IA -> DE : registrar_decisao(acao, confianca, justificativa)
+  IA -> MO : atual()
+  MO --> IA : modo
+  alt modo == AUTOMATICO_IA e a decisão muda a válvula
+    IA -> RI : create(valvula_id, status_atual)
+    IA -> DE : executada = True
+  else modo == MANUAL
+    note right of IA : decisão fica só como sugestão\nno painel de irrigação
+  end
+end
+IA --> V
+deactivate IA
+V --> SENS : 201 Created
+deactivate V
+@enduml

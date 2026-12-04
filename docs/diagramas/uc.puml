@@ -1,0 +1,59 @@
+@startuml
+!include _skin.iuml
+left to right direction
+actor "Operador / Técnico" as O
+actor "Gerente de Produção" as G
+actor "Administrador" as A
+G -|> O
+A -|> G
+actor "Sensor IoT\n(simulador no MVP)" as S <<sistema>>
+actor "Previsão do tempo\n(Open-Meteo)" as M <<sistema>>
+actor "API de LLM" as L <<sistema>>
+rectangle "GreenTech v1.0" {
+  package "Operação do cultivo" {
+    usecase "UC-08 Planejar plantio por área\n(prévia e baixa de insumos)" as UC08
+    usecase "UC-13 Confirmar manejo sugerido\n(aplicar, pular ou avulso)" as UC13
+    usecase "UC-11 Registrar perda do lote" as UC11
+    usecase "UC-10 Registrar colheita e\nencerrar a ordem" as UC10
+    usecase "UC-02 Consultar linha do\ntempo do lote" as UC02
+    usecase "UC-05 Consultar o\nassistente virtual" as UC05
+  }
+  package "Monitoramento" {
+    usecase "UC-01 Gerar alerta climático" as UC01
+    usecase "UC-03 Controlar irrigação\n(IA ou manual)" as UC03
+  }
+  package "Gestão" {
+    usecase "UC-15 Manter ficha técnica\nda cultura" as UC15
+    usecase "UC-14 Importar nota fiscal\n(XML ou DANFE)" as UC14
+    usecase "UC-04 Visualizar previsão de\nfim de estoque" as UC04
+    usecase "UC-07 Consultar previsão\nde safra" as UC07
+    usecase "UC-16 Consultar disponibilidade\ne registrar venda" as UC16
+    usecase "UC-17 Consultar auditoria" as UC17
+    usecase "UC-09 Gerenciar usuários\ne cargos" as UC09
+  }
+}
+O --> UC08
+O --> UC13
+O --> UC11
+O --> UC10
+O --> UC02
+O --> UC05
+O --> UC03
+G --> UC15
+G --> UC14
+G --> UC04
+G --> UC07
+G --> UC16
+G --> UC17
+A --> UC09
+UC16 ..> UC07 : <<include>>
+UC01 <-- S
+UC03 <-- S
+UC03 <-- M
+UC05 <-- L
+note bottom of UC09
+  Todos os casos de uso incluem
+  UC-06 Autenticar no sistema
+  (JWT), omitido para legibilidade.
+end note
+@enduml

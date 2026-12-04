@@ -1,0 +1,22 @@
+@startuml
+!include _skin.iuml
+left to right direction
+interface "NotaFiscal (contrato interno)\nnota_vazia(): numero, serie, chave,\nfornecedor, cnpj, data_emissao, itens" as N
+class "ler_nota(arquivo)\n<<cliente do contrato>>" as LN
+class "nfe_xml.ler()\n<<Adapter>>" as X
+class "danfe.ler()\n<<Adapter>>" as D
+class "texto.ler()\n<<Adapter de reserva>>" as T
+class "xml.etree / defusedxml\n<<Adaptee>>" as X1
+class "pdfplumber (palavras e posições)\n<<Adaptee>>" as D1
+class "texto bruto do PDF + regex\n<<Adaptee>>" as T1
+LN ..> N
+X ..|> N
+D ..|> N
+T ..|> N
+X --> X1
+D --> D1
+T --> T1
+LN --> X : começa com "<"
+LN --> D : começa com "%PDF"
+LN --> T : DANFE fora do padrão
+@enduml

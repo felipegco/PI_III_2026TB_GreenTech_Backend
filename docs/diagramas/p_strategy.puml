@@ -1,0 +1,36 @@
+@startuml
+!include _skin.iuml
+package "insumo/previsao.py — fim de estoque (RF09)" {
+class "projetar(serie)\n<<Contexto>>" as C
+interface "Estratégia de projeção\nf(serie) -> list[float]" as E
+class "_projetar_prophet" as P1 {
+  Prophet(growth='linear', weekly)
+}
+class "_projetar_media_movel" as P2 {
+  janela de N dias
+}
+class "sem consumo\n(projeção zero)" as P3
+C --> E : escolhe pelo histórico
+P1 ..|> E
+P2 ..|> E
+P3 ..|> E
+note bottom of C
+  >= MIN_DIAS e consumos suficientes → Prophet
+  histórico curto ou Prophet falhou → média móvel
+  nenhuma saída → sem consumo
+end note
+}
+package "lotePlantio/previsao.py — previsão de safra" {
+class "Preditor\n<<Contexto>>" as PR {
+  origem : modelo | média da cultura | ficha
+  +prever(lote) : Rendimento
+}
+class "RandomForestRegressor\n(MAE validado < média)" as RF
+class "Média da cultura" as MC
+class "Ficha técnica\n(sem histórico)" as FT
+PR --> RF
+PR --> MC
+PR --> FT
+}
+P3 -[hidden]down- PR
+@enduml

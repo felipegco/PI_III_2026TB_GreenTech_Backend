@@ -1,0 +1,64 @@
+@startuml
+!include _skin.iuml
+|Gerente de Produção|
+start
+:Cadastrar estufas e mesas (área em m²);
+:Montar ficha técnica da cultura\n(ciclo, faixas de clima e solo, insumos por m²);
+:Importar NF de compra (XML ou DANFE);
+|Sistema|
+:Ler a nota e montar o rascunho\n(sugestão de insumo e conversão de embalagem);
+|Gerente de Produção|
+:Revisar e confirmar os itens;
+|Sistema|
+:Dar entrada no estoque de insumos\n(movimentações imutáveis);
+|Operador / Técnico|
+:Escolher cultura, mesa e área;
+|Sistema|
+:Calcular a prévia (plantas, produção\nesperada, data, insumos necessários);
+if (Área livre e insumos suficientes?) then (sim)
+  |Operador / Técnico|
+  :Confirmar o plantio;
+  |Sistema|
+  :Criar o lote e baixar os insumos do plantio;
+else (não)
+  :Mostrar o que falta (área ou insumo);
+  stop
+endif
+fork
+  repeat
+    :Receber leitura do sensor;
+    :Avaliar faixas e gerar alertas;
+    :Decidir a irrigação (IA);
+  repeat while (lote em cultivo?)
+fork again
+  repeat
+    :Sugerir manejo pela ficha técnica;
+    |Operador / Técnico|
+    if (Aplicar?) then (sim)
+      :Informar a quantidade real;
+      |Sistema|
+      :Baixar o insumo (ou cada componente da mistura);
+    else (não)
+      |Operador / Técnico|
+      :Pular com motivo;
+    endif
+    |Sistema|
+  repeat while (lote em cultivo?)
+end fork
+|Operador / Técnico|
+if (Perda total?) then (sim)
+  :Registrar perda e confirmar o encerramento;
+  |Sistema|
+  :Lote PERDIDO, área liberada;
+  stop
+else (não)
+  |Operador / Técnico|
+  :Registrar a colheita (total colhido);
+  |Sistema|
+  :Abrir/usar a ordem e dar entrada no estoque de produto;
+  :Encerrar a ordem: perda = esperado − colhido;
+  :Lote COLHIDO, área liberada;
+  :Retreinar o modelo de previsão de safra;
+endif
+stop
+@enduml

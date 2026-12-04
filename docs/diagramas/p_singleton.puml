@@ -1,0 +1,30 @@
+@startuml
+!include _skin.iuml
+hide empty members
+class "useAuthStore\n<<Pinia store>>" as A {
+  -usuario, tokens
+  +isAuthenticated
+  +login() / logout()
+}
+class "useToastStore\n<<Pinia store>>" as T {
+  +success() / error()
+}
+class "usePendencias\n<<composable, estado de módulo>>" as P {
+  -estado : reactive
+  +atualizar()
+}
+class "ModoIrrigacao\n<<linha única no banco>>" as M {
+  +atual() : ModoIrrigacao
+}
+class "AppSidebar" as S
+class "DashboardView" as D
+class "router.beforeEach" as R
+class "ControleValvulas" as C
+class "ServicoIrrigacaoIA" as I
+S --> P : mesma instância
+D --> P : mesma instância
+R --> A
+D --> T
+C --> M
+I --> M
+@enduml

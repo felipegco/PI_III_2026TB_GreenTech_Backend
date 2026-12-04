@@ -1,0 +1,41 @@
+@startuml
+!include _skin.iuml
+class "OcrNotaFiscalView\n<<Diretor>>" as V {
+  +post(request)
+}
+class RascunhoNotaBuilder {
+  -cabecalho : dict
+  -itens : list[ItemRascunho]
+  -avisos : list[str]
+  -insumos : list[Insumo]
+  +com_cabecalho(dados) : RascunhoNotaBuilder
+  +com_itens(itens) : RascunhoNotaBuilder
+  +sugerir_insumos() : RascunhoNotaBuilder
+  +converter_embalagens() : RascunhoNotaBuilder
+  +construir() : RascunhoNota
+}
+class RascunhoNota <<produto>> {
+  cabecalho : dict
+  itens : list[ItemRascunho]
+  avisos : list[str]
+  ja_importada : NotaFiscalImportada | None
+}
+class ItemRascunho {
+  descricao, descricao_nota
+  quantidade, unidade
+  insumo_sugerido : Insumo
+  similaridade : float
+  quantidade_convertida : float
+  unidade_convertida : str
+}
+class "ler_nota()\n<<Adapter, C.4>>" as L
+V --> L : 1. lê XML/DANFE
+V --> RascunhoNotaBuilder : 2. monta passo a passo
+RascunhoNotaBuilder ..> RascunhoNota : construir()
+RascunhoNota *-- "1..*" ItemRascunho
+note right of RascunhoNotaBuilder
+  sugerir_insumos(): difflib.SequenceMatcher
+  sobre o nome do insumo cadastrado
+  converter_embalagens(): "SC 25 KG" x 4 = 100 kg
+end note
+@enduml

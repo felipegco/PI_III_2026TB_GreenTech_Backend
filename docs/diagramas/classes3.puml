@@ -1,0 +1,79 @@
+@startuml
+!include _skin.iuml
+hide empty methods
+skinparam linetype ortho
+package "Monitoramento e irrigação" {
+class RegistroClima {
+  data_registro : datetime
+  temperatura : Decimal
+  umidade : Decimal
+  umidade_solo : Decimal
+  luminosidade, co2, ph : Decimal
+  simulado : bool
+}
+class Alerta {
+  parametro : Parametro
+  gravidade : ATENCAO | CRITICO
+  valor_lido : Decimal
+  faixa_esperada : str
+  acao_sugerida : str
+  status : ATIVO | RESOLVIDO
+  normalizado_em : datetime
+}
+class AlertaService <<service>> {
+  +faixa_da_mesa(mesa) : Faixa
+  +avaliar_leitura(leitura, faixa) : list
+  +gerar_alertas(leitura)
+}
+class ModoIrrigacao <<singleton>> {
+  modo : MANUAL | AUTOMATICO_IA
+  +atual() : ModoIrrigacao
+}
+class DecisaoIrrigacao {
+  acao : Acao
+  irrigar : bool
+  confianca : Decimal
+  justificativa : str
+  chuva_prevista_mm : Decimal
+  executada : bool
+}
+class RegistroIrrigacao {
+  valvula_id : str
+  status_atual : ativa | inativa
+  fluxo_l_min : Decimal
+  consumo_ciclo_l : Decimal
+}
+class ServicoIrrigacaoIA <<IA>> {
+  +faixa_solo_da_mesa(mesa) : FaixaSolo
+  +decidir_mesa(mesa) : DecisaoIrrigacao
+  +ao_receber_leitura(leitura)
+}
+class ControleValvulas <<service>> {
+  +painel_da_mesa(mesa) : dict
+  +acionar_manual(mesa, abrir, usuario)
+}
+}
+package "Transversal" {
+class LogAuditoria <<imutável>> {
+  tipo : Tipo
+  entidade_tipo / entidade_id
+  antes / depois : JSON
+}
+class AssistenteVirtual <<LLM>> {
+  +responder(mensagem, usuario) : str
+}
+}
+RegistroClima "1" -- "0..*" Alerta
+AlertaService ..> Alerta : cria
+ServicoIrrigacaoIA ..> DecisaoIrrigacao : registra
+DecisaoIrrigacao "0..1" --> "0..1" RegistroIrrigacao : executa
+DecisaoIrrigacao --> "0..1" RegistroClima : leitura
+ControleValvulas ..> RegistroIrrigacao
+ControleValvulas ..> ModoIrrigacao : consulta
+ServicoIrrigacaoIA ..> ModoIrrigacao : consulta
+Alerta --> "1" Mesa
+RegistroClima --> "1" Mesa
+class Mesa <<ver Figura B.4>>
+AssistenteVirtual ..> LoteService : ferramentas (somente leitura)
+class LoteService <<ver Figura B.4>>
+@enduml

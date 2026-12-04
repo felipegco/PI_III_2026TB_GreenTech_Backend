@@ -1,0 +1,120 @@
+@startuml
+!include _skin.iuml
+hide empty methods
+skinparam linetype ortho
+class Estufa {
+  nome_setor : str
+  tipo_cultivo : str
+  area_m2 : Decimal
+}
+class Mesa {
+  identificacao : str
+  area_m2 : Decimal
+  status_mesa : Status
+  +lote_em_cultivo() : LotePlantio
+}
+class Cultura {
+  nome_cultura : str
+  categoria : Categoria
+  tempo_medio_colheita : int
+  temperatura_minima / maxima : Decimal
+  umidade_minima / maxima : Decimal
+  umidade_solo_minima / maxima : Decimal
+  espacamento_entre_plantas_cm : Decimal
+  espacamento_entre_linhas_cm : Decimal
+  produtividade_media_kg_m2 : Decimal
+  fator_perda_padrao_pct : Decimal
+  unidade_base : UnidadeBase
+  +clean()
+}
+class CulturaInsumoPadrao {
+  quantidade_por_m2 : Decimal
+  fase : PLANTIO | MANEJO
+  periodicidade_dias : int
+  ativo : bool
+}
+class UnidadeVenda {
+  nome : str
+  quantidade_base : Decimal
+  padrao : bool
+}
+class LotePlantio {
+  codigo : str
+  area_m2 : Decimal
+  data_plantio : date
+  data_prevista_colheita : date
+  quantidade_plantas_estimada : int
+  expectativa_producao : Decimal
+  unidade_producao : UnidadeBase
+  status : AT | CO | PE
+  perda_acumulada : Decimal
+  +status_atual(hoje) : StatusPlantio
+}
+class PerdaProducao {
+  quantidade : Decimal
+  unidade : KG | UN
+  quantidade_base : Decimal
+  motivo : Motivo
+  data : date
+}
+class ManejoExecucao {
+  data : date
+  status : APLICADO | PULADO
+  quantidade : Decimal
+  aplicado_em : date
+  observacao : str
+}
+class OrdemColheita {
+  data_prevista : date
+  status : PENDENTE | REALIZADA | CANCELADA
+  esperado : Decimal
+  colhido : Decimal
+  perda : Decimal
+  perda_pct : Decimal
+}
+class Colheita {
+  data_colheita : date
+  quantidade_colhida : Decimal
+  quantidade_unidades : Decimal
+}
+class Funcionario {
+  nome_completo : str
+  cpf : str
+  +do_usuario(usuario)
+}
+class LoteService <<service>> {
+  +estimar(cultura, area_m2, data_plantio) : Estimativa
+  +previa(cultura, mesa, area_m2, data) : dict
+  +criar_lote(...) : LotePlantio
+  +registrar_perda(lote, motivo, ..., confirmar_encerramento)
+  +manejos_pendentes(lotes, hoje)
+  +registrar_aplicacao(lote, insumo, quantidade, ...)
+  +pular_manejo(lote, item_padrao, data_prevista, motivo)
+}
+class ColheitaService <<service>> {
+  +abrir_ordem(lote, usuario) : OrdemColheita
+  +registrar_colheita(ordem, quantidade, ...) : Colheita
+  +encerrar_ordem(ordem, usuario) : OrdemColheita
+}
+class Preditor <<IA>> {
+  modelo_rendimento : RandomForestRegressor
+  modelo_atraso : RandomForestRegressor
+  +prever(lote) : Rendimento
+  +descricao() : dict
+}
+Estufa "1" *-- "0..*" Mesa
+Mesa "1" -- "0..*" LotePlantio : ocupa área >
+Cultura "1" -- "0..*" LotePlantio
+Cultura "1" *-- "0..*" CulturaInsumoPadrao
+Cultura "1" *-- "1..*" UnidadeVenda
+LotePlantio "1" *-- "0..*" PerdaProducao
+LotePlantio "1" *-- "0..*" ManejoExecucao
+ManejoExecucao "0..*" --> "0..1" CulturaInsumoPadrao : atende >
+LotePlantio "1" -- "0..*" OrdemColheita
+OrdemColheita "1" *-- "1..*" Colheita
+Colheita --> "0..1" UnidadeVenda
+Funcionario "0..1" <-- Colheita
+LoteService ..> LotePlantio
+LoteService ..> Preditor : usa
+ColheitaService ..> OrdemColheita
+@enduml
