@@ -197,6 +197,7 @@ class RotasTests(Base, APITestCase):
 
     def test_embalagens_gravadas_com_a_ficha_e_desativadas_se_usadas(self):
         services.registrar_colheita(self.ordem(), usuario=self.usuario, unidade_venda=self.bandeja, quantidade_unidades=4)
+        self.client.force_authenticate(get_user_model().objects.create_superuser('admin', password='x'))
         resposta = self.client.patch(f'/api/cultura/{self.morango.pk}/', {'unidades_venda': [
             {'nome': 'Caixa 2 kg', 'quantidade_base': '2', 'padrao': True},
         ]}, format='json')

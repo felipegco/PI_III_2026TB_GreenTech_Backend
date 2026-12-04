@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from rest_framework.test import APITestCase
 
 from estufa.models import Estufa
@@ -12,6 +13,7 @@ class CapacidadeEstufaMesaTests(APITestCase):
 
     def setUp(self):
         user = get_user_model().objects.create_user(username='tester', password='x')
+        user.groups.add(Group.objects.get_or_create(name='gerente')[0])
         self.client.force_authenticate(user)
         self.estufa = Estufa.objects.create(
             nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100

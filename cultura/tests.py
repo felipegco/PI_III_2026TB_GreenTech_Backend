@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from rest_framework.test import APITestCase
@@ -92,7 +93,9 @@ class MisturaTests(TestCase):
 
 class RotaCulturaTests(APITestCase):
     def setUp(self):
-        self.client.force_authenticate(get_user_model().objects.create_user('gerente', password='x'))
+        gerente = get_user_model().objects.create_user('gerente', password='x')
+        gerente.groups.add(Group.objects.get_or_create(name='gerente')[0])
+        self.client.force_authenticate(gerente)
         self.espuma = Insumo.objects.create(nome='Espuma', unidade='placa')
         self.adubo = Insumo.objects.create(nome='Adubo', unidade='kg')
         self.neem = Insumo.objects.create(nome='Neem', unidade='L')

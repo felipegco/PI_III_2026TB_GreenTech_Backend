@@ -2,9 +2,11 @@ from decimal import Decimal, InvalidOperation
 
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from auditoria.mixins import AuditoriaCadastroMixin
+from funcionarios.permissoes import GestorEscreveTodosLeem
 from GrennTech_backend.regras import RegraDeNegocio
 from . import services
 from .models import Cultura
@@ -30,6 +32,7 @@ class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     &tolera_umidade_acima_de=70 (umidade máxima >= 70) &ordering=nome|-nome|ciclo|-ciclo
     """
     serializer_class = CulturaSerializer
+    permission_classes = [IsAuthenticated, GestorEscreveTodosLeem]
 
     def get_queryset(self):
         params = self.request.query_params

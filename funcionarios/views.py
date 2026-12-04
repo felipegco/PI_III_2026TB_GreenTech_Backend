@@ -1,5 +1,6 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -7,13 +8,18 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from auditoria.models import LogAuditoria
 
 from .models import Funcionario
-from .permissoes import SomenteGestor
+from .permissoes import AdminEscreveTodosLeem, SomenteGestor
 from .serializers import FuncionarioSerializer, AlterarSenhaSerializer
 
 
 class FuncionariosViewSet(viewsets.ModelViewSet):
     queryset = Funcionario.objects.all()
     serializer_class = FuncionarioSerializer
+
+    def get_permissions(self):
+        if self.action in ('me', 'alterar_senha'):
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), AdminEscreveTodosLeem()]
 
     @action(detail=False, methods=['get', 'patch', 'put'], url_path='me')
     def me(self, request):

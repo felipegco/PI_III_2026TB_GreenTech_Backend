@@ -2,11 +2,12 @@ from django.db import transaction
 from django.utils.dateparse import parse_date
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from auditoria.mixins import AuditoriaCadastroMixin
-from funcionarios.permissoes import eh_gestor
+from funcionarios.permissoes import GestorEscreveTodosLeem, eh_gestor
 from GrennTech_backend.regras import RegraDeNegocio
 from . import services as estoque
 from .models import Insumo, MovimentacaoInsumo
@@ -37,6 +38,7 @@ class PrevisaoEstoqueView(APIView):
 class InsumoViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     queryset = Insumo.objects.all().order_by('nome')
     serializer_class = InsumoSerializer
+    permission_classes = [IsAuthenticated, GestorEscreveTodosLeem]
 
     def get_queryset(self):
         return Insumo.objects.prefetch_related('componentes__componente').order_by('nome')
@@ -54,8 +56,6 @@ class InsumoViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
         super().perform_update(serializer)
 
     def destroy(self, request, *args, **kwargs):
-        if not eh_gestor(request.user):
-            raise RegraDeNegocio('Apenas gerentes e administradores podem excluir insumos.', status.HTTP_403_FORBIDDEN)
         insumo = self.get_object()
         if insumo.movimentacoes.exists():
             raise RegraDeNegocio(f'"{insumo.nome}" já tem movimentações no histórico e não pode ser excluído.')
