@@ -86,7 +86,10 @@ Edite o `.env` gerado:
 
 ```env
 FRONTEND_PATH=/caminho/completo/para/PI_III_2026TB_GreenTech_FrontEnd
+SECRET_KEY=uma_chave_longa_e_aleatoria
 ```
+
+A `SECRET_KEY` é obrigatória: ela assina os logins (JWT) e fica só no seu `.env`, fora do Git. Gere uma com `python3 -c "import secrets; print(secrets.token_urlsafe(50))"`. Sem ela, o `docker compose up` para com um aviso.
 
 > O Docker Compose lê esse `.env` automaticamente, por estar na mesma pasta do `docker-compose.yml` — não é preciso passar nenhuma flag extra.
 
