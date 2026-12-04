@@ -32,6 +32,7 @@ API RESTful desenvolvida para o sistema de gestão agrícola **GreenTech ERP**, 
 | `colheita` | Registro de colheitas (baixa de lote, aproveitamento vs. perda) |
 | `estoque` | Movimentações de estoque (entrada/saída/perda/ajuste) por lote |
 | `registroClima` | Leituras de sensores climáticos e registros de irrigação |
+| `assistente` | Assistente com modelo de linguagem (RF12): responde perguntas consultando a própria API, só leitura, com as permissões de quem pergunta |
 | `authentication` | App reservado para expansões futuras de autenticação (atualmente sem lógica própria) |
 
 ### Sistema de Cargos (Grupos do Django)
@@ -182,7 +183,12 @@ Opcionais (os valores abaixo são o padrão quando a variável não existe):
 DEBUG=False
 ALLOWED_HOSTS=localhost,127.0.0.1,[::1],backend
 CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+GEMINI_API_KEY=
+ASSISTENTE_MODELO=gemini-3.5-flash-lite
+ASSISTENTE_MODELO_RESERVA=gemini-3.8-flash
 ```
+
+`GEMINI_API_KEY` liga o assistente (`POST /api/ia/chat-assistant/`), que usa a API do Gemini. A chave é gerada em https://aistudio.google.com/apikey. Sem ela, a rota responde 503 e o resto do sistema funciona normalmente. `ASSISTENTE_MODELO` troca o modelo do Gemini usado; quando ele está sobrecarregado ou fora do ar, o assistente tenta o `ASSISTENTE_MODELO_RESERVA`.
 
 Com `DEBUG=False` o `runserver` não serve o CSS do admin do Django; para usar o admin em desenvolvimento, coloque `DEBUG=True` no `.env`.
 

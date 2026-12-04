@@ -62,6 +62,7 @@ services:
       VITE_FEATURE_IRRIGACAO_IA: "true"
       # Rota /estoque/previsao-prophet/ pronta (RF09)
       VITE_FEATURE_PREVISAO_ESTOQUE: "true"
+      VITE_FEATURE_IA_CHAT: "true"
     depends_on:
       backend:
         condition: service_started

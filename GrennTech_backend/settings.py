@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     'alerta',
     'configuracao',
     'auditoria',
+    'assistente',
 ]
 
 MIDDLEWARE = [
@@ -164,6 +165,9 @@ CORS_ALLOWED_ORIGINS = lista_do_ambiente('CORS_ALLOWED_ORIGINS', 'http://localho
 
 # Chave usada pelos sensores (reais ou simulados) no header "Authorization: Api-Key <chave>"
 IOT_API_KEY = os.getenv('IOT_API_KEY')
+
+ASSISTENTE_MODELO = os.getenv('ASSISTENTE_MODELO', 'gemini-3.5-flash-lite')
+ASSISTENTE_MODELO_RESERVA = os.getenv('ASSISTENTE_MODELO_RESERVA', 'gemini-3.8-flash')
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
