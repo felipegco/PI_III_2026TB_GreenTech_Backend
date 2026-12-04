@@ -1,23 +1,3 @@
-"""
-Previsão de safra: quanto cada lote em cultivo vai render e em que dias a colheita deve acontecer.
-
-Aprende com as ordens de colheita encerradas. Para cada uma, o sistema compara:
-- aproveitamento: colhido / esperado pela ficha (já sem as perdas registradas no cultivo);
-- atraso: dias entre a data prevista pela ficha e a primeira colheita (negativo = adiantou);
-- janela: dias entre a primeira e a última colheita (morango e tomate colhem por semanas).
-
-Modelos, do mais ao menos informado:
-- floresta aleatória (scikit-learn) para o aproveitamento e outra para o atraso, quando há histórico suficiente
-  e a do aproveitamento erra menos que a média da cultura numa validação cruzada. Características: a cultura,
-  a faixa de temperatura da ficha (assim culturas de clima ameno aprendem juntas que o verão rende menos), a
-  época do plantio (dia do ano em seno e cosseno, para dezembro ficar perto de janeiro) e a área. A faixa
-  provável vem dos erros que a floresta cometeu na validação cruzada (percentis 10 e 90 do erro);
-- média histórica da cultura (últimos lotes encerrados), com pouco histórico;
-- perda padrão da ficha técnica, sem nenhum histórico.
-A janela de colheita é da cultura (morango colhe por semanas, alface num dia): mediana do histórico dela.
-
-O modelo é treinado na primeira consulta e reaproveitado até uma ordem nova ser encerrada.
-"""
 import logging
 import math
 import threading
@@ -35,11 +15,11 @@ from .models import STATUS_EM_CULTIVO, LotePlantio
 
 logger = logging.getLogger(__name__)
 
-MIN_AMOSTRAS_MODELO = 20      # colheitas encerradas (todas as culturas) para treinar a floresta
-MIN_AMOSTRAS_CULTURA = 3      # a cultura precisa aparecer pelo menos isso no treino para usar a floresta
-LOTES_NA_MEDIA = 10           # a média histórica usa os últimos lotes encerrados da cultura
+MIN_AMOSTRAS_MODELO = 20
+MIN_AMOSTRAS_CULTURA = 3
+LOTES_NA_MEDIA = 10
 APROVEITAMENTO_MIN, APROVEITAMENTO_MAX = 0.3, 1.3
-FAIXA_SEM_HISTORICO = 0.10    # sem histórico, a faixa é a estimativa da ficha ± 10 pontos
+FAIXA_SEM_HISTORICO = 0.10
 PERCENTIS_FAIXA = (10, 90)
 HORIZONTE_DIAS = 365
 
@@ -71,14 +51,13 @@ class Amostra:
 
 @dataclass
 class Rendimento:
-    """Previsão para um plantio: frações do esperado pela ficha e deslocamento das datas."""
     aproveitamento: float
     minimo: float
     maximo: float
     atraso_dias: int
     janela_dias: int
     origem: str
-    amostras: int           # colheitas da cultura que embasam a previsão
+    amostras: int
 
     def como_dict(self):
         return asdict(self)
@@ -103,8 +82,7 @@ def _mediana(valores):
 
 
 def historico() -> list[Amostra]:
-    """Uma amostra por ordem de colheita encerrada (mais antigas primeiro)."""
-    from colheita.models import OrdemColheita  # colheita importa lotePlantio
+    from colheita.models import OrdemColheita
 
     ordens = (OrdemColheita.objects.filter(status=OrdemColheita.Status.REALIZADA)
               .select_related('lote__cultura_id')
@@ -130,23 +108,17 @@ def historico() -> list[Amostra]:
 
 
 def _caracteristicas(culturas, cultura_id, temp_min, temp_max, data_plantio, area_m2):
-    """Cultura (one-hot), faixa de temperatura da ficha, época do plantio (seno e cosseno do dia do ano)
-    e área (log)."""
     angulo = 2 * math.pi * data_plantio.timetuple().tm_yday / 365.25
     return ([1.0 if c == cultura_id else 0.0 for c in culturas]
             + [float(temp_min), float(temp_max), math.sin(angulo), math.cos(angulo), math.log1p(float(area_m2))])
 
 
 def _media_da_cultura(amostras):
-    """Aproveitamento ponderado dos últimos lotes (o mesmo critério de antes da floresta)."""
     recentes = amostras[-LOTES_NA_MEDIA:]
     return sum(a.aproveitamento for a in recentes) / len(recentes)
 
 
 def aproveitamento_por_cultura() -> dict[int, dict]:
-    """Quanto cada cultura entrega do que a ficha promete (colhido ÷ esperado), nas últimas colheitas
-    encerradas: a mesma média que a previsão usa quando ainda não há floresta. Compara culturas de peso e
-    unidade diferentes na mesma régua."""
     por_cultura = defaultdict(list)
     for amostra in historico():
         por_cultura[amostra.cultura_id].append(amostra)
@@ -163,9 +135,9 @@ class Preditor:
         for amostra in amostras:
             self.por_cultura[amostra.cultura_id].append(amostra)
         self.culturas = sorted(self.por_cultura)
-        self.floresta = None          # aproveitamento
+        self.floresta = None
         self.floresta_atraso = None
-        self.residuos = []            # real - previsto na validação cruzada (calibra a faixa)
+        self.residuos = []
         self.metricas = {'amostras': len(amostras), 'culturas_com_historico': len(self.culturas),
                          'mae_modelo': None, 'mae_media': None, 'treinado_em': timezone.now(),
                          'motivo': ''}
@@ -175,7 +147,7 @@ class Preditor:
             return
         try:
             self._treinar()
-        except Exception as erro:  # scikit-learn ausente ou ajuste que falha: segue com a média
+        except Exception as erro:
             logger.warning('Previsão de safra sem floresta: %s', erro)
             self.metricas['motivo'] = 'Não foi possível treinar a floresta; usando a média da cultura.'
 
@@ -188,7 +160,6 @@ class Preditor:
     @staticmethod
     def _nova_floresta():
         from sklearn.ensemble import RandomForestRegressor
-        # Folhas com pelo menos 3 colheitas: com pouco dado, árvores rasas generalizam melhor
         return RandomForestRegressor(n_estimators=200, min_samples_leaf=3, random_state=2026)
 
     def _treinar(self):
@@ -198,7 +169,6 @@ class Preditor:
         X, y, atrasos = self._matrizes(self.amostras)
         culturas = np.array([a.cultura_id for a in self.amostras])
         residuos, erros_media = [], []
-        # Validação cruzada: a floresta só é usada se errar menos que a média da cultura em dados que não viu
         for treino, teste in KFold(n_splits=5, shuffle=True, random_state=2026).split(X):
             floresta = self._nova_floresta().fit(X[treino], y[treino])
             residuos += list(y[teste] - floresta.predict(X[teste]))
@@ -262,7 +232,6 @@ def _assinatura():
 
 
 def preditor() -> Preditor:
-    """Preditor treinado com o histórico atual (refeito quando uma ordem é encerrada)."""
     assinatura = _assinatura()
     with _trava:
         if _cache['assinatura'] != assinatura:
@@ -270,10 +239,7 @@ def preditor() -> Preditor:
         return _cache['preditor']
 
 
-# ---------------------------------------------------------------- previsão por lote e por período
-
 def colhido_em_andamento(lotes) -> dict[int, Decimal]:
-    """{lote_id: total já colhido na ordem pendente} (colheita parcial em andamento)."""
     from colheita.models import Colheita
     linhas = (Colheita.objects.filter(lote_id__in=[lote.pk for lote in lotes], ordem__status='PENDENTE')
               .values('lote_id').annotate(total=Sum('quantidade_colhida')))
@@ -285,13 +251,11 @@ def _arredondar(valor, unidade):
 
 
 def previsao_do_lote(lote: LotePlantio, preditor_: Preditor, hoje: date, colhido=Decimal(0)) -> dict:
-    """Total previsto (com faixa), o que ainda falta colher e os dias em que a colheita deve acontecer."""
     rendimento = preditor_.prever(lote.cultura_id, lote.data_plantio, lote.area_m2)
     esperado = float(max(lote.expectativa_producao - lote.perda_acumulada, Decimal(0)))
     colhido = float(colhido or 0)
     inicio = lote.data_prevista_colheita + timedelta(days=rendimento.atraso_dias)
     fim = inicio + timedelta(days=rendimento.janela_dias)
-    # O que falta colher se distribui do dia de hoje (se a colheita já devia ter começado) até o fim da janela
     inicio_restante = max(inicio, hoje)
     fim_restante = max(fim, inicio_restante)
     unidade = lote.unidade_producao
@@ -308,7 +272,6 @@ def previsao_do_lote(lote: LotePlantio, preditor_: Preditor, hoje: date, colhido
         'total_minimo': _arredondar(esperado * rendimento.minimo, unidade),
         'total_maximo': _arredondar(esperado * rendimento.maximo, unidade),
         'colhido': _arredondar(colhido, unidade),
-        # Sem arredondar: o calendário reparte por dia e arredonda só a soma
         'restante': restante(rendimento.aproveitamento), 'restante_minimo': restante(rendimento.minimo),
         'restante_maximo': restante(rendimento.maximo),
         'rendimento': rendimento.como_dict(),
@@ -326,21 +289,18 @@ def previsoes_em_cultivo(hoje: date, cultura=None) -> list[dict]:
 
 
 def _por_dia(previsao, chave):
-    """Quanto do restante cai em cada dia da janela (repartido igualmente)."""
     dias = (previsao['fim_restante'] - previsao['inicio_restante']).days + 1
     por_dia = previsao[chave] / dias
     return {previsao['inicio_restante'] + timedelta(days=i): por_dia for i in range(dias)}
 
 
 def ate(previsao, chave, data: date) -> float:
-    """Parte do restante do lote que já terá sido colhida até a data (inclusive)."""
     return sum(v for dia, v in _por_dia(previsao, chave).items() if dia <= data)
 
 
 def safra(hoje: date, semanas=8, cultura=None) -> dict:
-    """Previsão por semana e por cultura (cada cultura na própria unidade, kg ou unidade), com a faixa."""
     previsoes = previsoes_em_cultivo(hoje, cultura)
-    inicio_semana = hoje - timedelta(days=hoje.weekday())  # semanas de segunda a domingo
+    inicio_semana = hoje - timedelta(days=hoje.weekday())
     periodos = [(inicio_semana + timedelta(weeks=i), inicio_semana + timedelta(weeks=i, days=6)) for i in range(semanas)]
     por_cultura = {}
     for p in previsoes:
@@ -366,7 +326,6 @@ def safra(hoje: date, semanas=8, cultura=None) -> dict:
 
 
 def previsao_por_janela(hoje: date, janelas=(7, 15, 30)) -> dict:
-    """Quanto deve ser colhido nos próximos N dias, somando kg com kg e unidade com unidade."""
     previsoes = previsoes_em_cultivo(hoje)
     resultado = {}
     for dias in janelas:
@@ -378,17 +337,14 @@ def previsao_por_janela(hoje: date, janelas=(7, 15, 30)) -> dict:
     return resultado
 
 
-# ---------------------------------------------------------------- disponibilidade ("o cliente quer 10 kg")
-
 class Situacao:
-    EM_ESTOQUE = 'EM_ESTOQUE'          # o estoque já cobre
-    GARANTIDO = 'GARANTIDO'            # estoque + colheita no cenário pessimista cobrem
-    PROVAVEL = 'PROVAVEL'              # cobre se a colheita vier dentro do esperado
+    EM_ESTOQUE = 'EM_ESTOQUE'
+    GARANTIDO = 'GARANTIDO'
+    PROVAVEL = 'PROVAVEL'
     INSUFICIENTE = 'INSUFICIENTE'
 
 
 def em_estoque(cultura: Cultura) -> float:
-    """Produto colhido em estoque, convertido para a unidade da cultura (embalagens × conteúdo + a granel)."""
     from estoque.models import ProdutoEstoque
     total = 0.0
     for produto in ProdutoEstoque.objects.filter(cultura=cultura, saldo__gt=0).select_related('unidade_venda'):
@@ -398,7 +354,6 @@ def em_estoque(cultura: Cultura) -> float:
 
 
 def _primeira_data(base, previsoes, chave, quantidade, hoje):
-    """Primeiro dia em que estoque + colheita acumulada alcançam a quantidade (None se não alcança)."""
     if base >= quantidade - 1e-9:
         return hoje
     por_dia = defaultdict(float)

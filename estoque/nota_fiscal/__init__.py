@@ -1,14 +1,9 @@
-"""Importação de NF-e: lê o XML (exato) ou o PDF do DANFE (por posição, com regex de reserva).
-
-Uso: `ler_nota(arquivo_enviado)` devolve o dicionário de `comum.nota_vazia()` preenchido,
-com "origem" dizendo qual leitura foi usada: "xml", "danfe" ou "texto".
-"""
 from . import danfe, nfe_xml, texto
 from .comum import NotaFiscalErro
 
 __all__ = ["NotaFiscalErro", "ler_nota"]
 
-TAMANHO_MAXIMO = 10 * 1024 * 1024  # 10 MB: DANFE e XML têm poucos KB
+TAMANHO_MAXIMO = 10 * 1024 * 1024
 
 
 def ler_nota(arquivo) -> dict:

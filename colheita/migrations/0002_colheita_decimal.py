@@ -4,7 +4,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('colheita', '0001_initial'),
         ('lotePlantio', '0004_producao_estrutura'),

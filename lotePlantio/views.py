@@ -26,12 +26,10 @@ from .serializers import (AplicacaoSerializer, DisponibilidadeSerializer, LotePl
 Status = LotePlantio.StatusPlantio
 ORDENACOES = {'plantio': 'data_plantio', '-plantio': '-data_plantio', 'colheita': 'data_prevista_colheita',
               '-colheita': '-data_prevista_colheita', 'area': 'area_m2', '-area': '-area_m2'}
-# Pronto há mais que isso sem colheita conta como atrasado
 DIAS_DE_TOLERANCIA = 3
 
 
 def contexto_de_lotes(lotes):
-    """Previsão de safra dos lotes em cultivo, calculada uma vez para a lista inteira."""
     hoje = timezone.localdate()
     em_cultivo = [lote for lote in lotes if lote.status in STATUS_EM_CULTIVO]
     colhidos = previsao.colhido_em_andamento(em_cultivo)
@@ -43,7 +41,6 @@ def contexto_de_lotes(lotes):
 
 
 def filtro_de_status(status_pedidos, hoje):
-    """AT e PR não são gravados separados: PR é o lote em cultivo que já chegou à data prevista."""
     condicao = Q(pk__in=[])
     for codigo in status_pedidos:
         if codigo == Status.ATIVO:
@@ -57,11 +54,6 @@ def filtro_de_status(status_pedidos, hoje):
 
 class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
                          viewsets.ReadOnlyModelViewSet):
-    """
-    Produção. Filtros: ?status=AT,PR &cultura= &mesa= &estufa= &busca= &plantio_de= &plantio_ate=
-    &colheita_de= &colheita_ate= &ordering=plantio|-plantio|colheita|-colheita|area|-area
-    POST planta (baixa os insumos do plantio); PATCH só altera observações.
-    """
     serializer_class = LotePlantioSerializer
     queryset = LotePlantio.objects.all()
 
@@ -108,7 +100,6 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
-        """Cancela um plantio lançado por engano: estorna as baixas de insumo e apaga o lote."""
         if not eh_gestor(request.user):
             raise RegraDeNegocio('Apenas gerentes e administradores cancelam plantios.', status.HTTP_403_FORBIDDEN)
         lote = LotePlantio.objects.select_for_update().get(pk=self.get_object().pk)
@@ -126,7 +117,6 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @action(detail=True, methods=['post'])
     def registrar_perda(self, request, pk=None):
-        """Perda no cultivo: parcial (abate do esperado) ou total (lote perdido)."""
         entrada = RegistrarPerdaSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
         d = entrada.validated_data
@@ -138,7 +128,6 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @action(detail=True)
     def manejos(self, request, pk=None):
-        """Manejo do lote: o que a ficha sugere e ninguém respondeu, o que vem nos próximos 14 dias e o histórico."""
         lote = self.get_object()
         hoje = timezone.localdate()
         em_cultivo = lote.status in STATUS_EM_CULTIVO
@@ -152,7 +141,6 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @action(detail=True, methods=['post'])
     def aplicar(self, request, pk=None):
-        """O operador registra o que aplicou (mistura ou produto individual); a baixa sai na hora."""
         entrada = AplicacaoSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
         d = entrada.validated_data
@@ -173,20 +161,17 @@ class LotePlantioViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixin
 
     @action(detail=True)
     def historico(self, request, pk=None):
-        """Linha do tempo do lote: plantio (com as baixas dele), manejos aplicados ou pulados, alterações,
-        perdas e colheitas. A baixa do manejo aparece uma vez, como aplicação, e não por componente da mistura."""
         lote = self.get_object()
         unidade = lote.get_unidade_producao_display().lower()
-        ao_meio_dia = lambda dia: timezone.make_aware(datetime.combine(dia, time(12)))  # noqa: E731
+        ao_meio_dia = lambda dia: timezone.make_aware(datetime.combine(dia, time(12)))
         logs = list(LogAuditoria.objects.filter(entidade_tipo='loteplantio', entidade_id=lote.pk).select_related('usuario'))
         eventos = [{'data_hora': log.data_hora, 'tipo': log.tipo, 'tipo_nome': log.get_tipo_display(),
                     'descricao': log.descricao, 'usuario': log.usuario.get_username() if log.usuario else 'Sistema'}
-                   for log in logs if not log.descricao.startswith('Pulou o manejo')]  # o pulo vem dos manejos
+                   for log in logs if not log.descricao.startswith('Pulou o manejo')]
         if not any(log.tipo == LogAuditoria.Tipo.PLANTIO for log in logs):
             eventos.append({'data_hora': ao_meio_dia(lote.data_plantio), 'tipo': 'PLANTIO', 'tipo_nome': 'Plantio',
                             'descricao': f'{estoque.formatar(lote.area_m2)} m² de {lote.cultura_id} na mesa '
                                          f'{lote.mesa_id.identificacao}', 'usuario': 'Sistema'})
-        # Só as baixas do plantio e os estornos: as do manejo entram pelo registro da aplicação
         movimentos = (MovimentacaoInsumo.objects.filter(origem_tipo='lote', origem_id=lote.pk)
                       .exclude(tipo_movimentacao=estoque.Tipo.SAIDA_MANUTENCAO).select_related('insumo_id', 'funcionario_id'))
         eventos += [{'data_hora': m.data_movimentacao, 'tipo': m.tipo_movimentacao,
@@ -227,8 +212,6 @@ def filtrar_perdas(params):
 
 
 class PerdaProducaoViewSet(viewsets.ReadOnlyModelViewSet):
-    """Perdas no cultivo (?lote=&cultura=&motivo=&inicio=&fim=). Registrar: POST /lotes/{id}/registrar_perda/.
-    GET /perdas/resumo/ soma por motivo e por cultura, nas duas unidades (kg e unidade)."""
     serializer_class = PerdaProducaoSerializer
     queryset = PerdaProducao.objects.all()
 
@@ -249,8 +232,6 @@ class PerdaProducaoViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PreviaAplicacaoView(APIView):
-    """POST /api/producao/previa-aplicacao/ {insumo, quantidade} — quanto sai de cada produto, sem gravar."""
-
     def post(self, request):
         entrada = PreviaAplicacaoSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
@@ -258,8 +239,6 @@ class PreviaAplicacaoView(APIView):
 
 
 class PreviaPlantioView(APIView):
-    """POST /api/producao/preview/ — plantas, produção esperada, data prevista e insumos, sem gravar."""
-
     def post(self, request):
         entrada = PlantioSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
@@ -291,14 +270,11 @@ def capacidade_por_estufa():
 
 
 class CapacidadeView(APIView):
-    """GET /api/estrutura/capacidade/ — m² totais, ocupados e livres por estufa e mesa."""
-
     def get(self, request):
         return Response(capacidade_por_estufa())
 
 
 class ResumoProducaoView(APIView):
-    """GET /api/producao/resumo/ — cards do topo da tela de Produção."""
     JANELAS = (7, 15, 30)
 
     def get(self, request):
@@ -323,9 +299,6 @@ class ResumoProducaoView(APIView):
 
 
 class PrevisaoSafraView(APIView):
-    """GET /api/producao/previsao-safra/?semanas=8&cultura= — previsão por semana e cultura, com a faixa
-    provável, os lotes que a compõem e qual modelo fez a conta."""
-
     def get(self, request):
         entrada = PrevisaoSafraSerializer(data=request.query_params)
         entrada.is_valid(raise_exception=True)
@@ -334,9 +307,6 @@ class PrevisaoSafraView(APIView):
 
 
 class DisponibilidadeView(APIView):
-    """GET /api/producao/disponibilidade/?cultura=&quantidade=&data=&unidade_venda= — "o cliente quer 10 kg
-    para tal dia": estoque do produto colhido + colheita prevista até a data, no cenário esperado e no pessimista."""
-
     def get(self, request):
         entrada = DisponibilidadeSerializer(data=request.query_params)
         entrada.is_valid(raise_exception=True)

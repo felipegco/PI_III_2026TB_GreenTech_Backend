@@ -3,10 +3,6 @@ from django.db import models
 
 
 class LocalizacaoPropriedade(models.Model):
-    """
-    Cidade onde ficam as estufas. Registro único (id 1): a previsão do tempo do painel e a previsão
-    de chuva usada pela irrigação inteligente (RF10) saem dessas coordenadas.
-    """
     cidade = models.CharField(max_length=120)
     estado = models.CharField(max_length=120, blank=True, default='')
     pais = models.CharField(max_length=80, blank=True, default='Brasil')
@@ -27,5 +23,4 @@ class LocalizacaoPropriedade(models.Model):
 
     @classmethod
     def atual(cls):
-        """A localização configurada, ou None enquanto ninguém escolheu a cidade."""
         return cls.objects.filter(pk=1).first()

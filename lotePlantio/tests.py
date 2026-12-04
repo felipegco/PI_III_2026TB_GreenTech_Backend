@@ -51,7 +51,6 @@ class EstimativaTests(Base, TestCase):
         estimativa = services.estimar(self.alface, Decimal('10'), date(2026, 11, 1))
         self.assertEqual((estimativa.plantas, estimativa.expectativa, estimativa.unidade), (160, Decimal('30'), 'KG'))
         self.assertEqual(estimativa.data_prevista, date(2026, 12, 16))
-        # Sem histórico, desconta a perda padrão da ficha (10%)
         self.assertEqual((estimativa.origem_aproveitamento, estimativa.expectativa_ajustada), ('ficha', Decimal('27')))
 
     def test_cultura_vendida_por_unidade_espera_uma_por_planta(self):
@@ -59,7 +58,7 @@ class EstimativaTests(Base, TestCase):
         self.assertEqual(services.estimar(self.alface, Decimal('2'), date.today()).expectativa, 32)
 
     def test_aproveitamento_aprende_com_as_colheitas(self):
-        for colhido in ('24', '27'):  # esperado 30 em cada: aproveitamento de 85%
+        for colhido in ('24', '27'):
             colheita_encerrada(self.alface, self.mesa, date.today() - timedelta(days=60), colhido, area_m2='10')
         estimativa = services.estimar(self.alface, Decimal('10'), date.today())
         self.assertEqual((estimativa.origem_aproveitamento, estimativa.lotes_no_historico), ('historico', 2))
@@ -84,7 +83,7 @@ class PlantioTests(Base, TestCase):
 
     def test_area_da_mesa_e_compartilhada_ate_o_limite(self):
         self.plantar('12')
-        self.plantar('8')  # 12 + 8 = 20 m², a mesa inteira
+        self.plantar('8')
         with self.assertRaisesMessage(estoque.RegraDeNegocio, 'tem 0 m² livres'):
             self.plantar('1')
         self.assertEqual(services.area_disponivel(self.mesa), 0)
@@ -92,7 +91,7 @@ class PlantioTests(Base, TestCase):
     def test_falta_de_insumo_cancela_o_plantio_inteiro(self):
         estoque.registrar_saida(self.espuma, '9.5', usuario=self.gestor, motivo='uso')
         with self.assertRaisesMessage(estoque.RegraDeNegocio, 'falta 0,5 placa de Espuma'):
-            self.plantar('10')  # pede 0,1 × 10 = 1 placa, há 0,5
+            self.plantar('10')
         self.assertFalse(LotePlantio.objects.exists())
         self.assertFalse(MovimentacaoInsumo.objects.filter(tipo_movimentacao='SAIDA_PLANTIO').exists())
 
@@ -118,11 +117,11 @@ class ProntoCalculadoTests(Base, APITestCase):
     def test_pronto_vem_da_data_sem_gravar_nem_abrir_ordem(self):
         from colheita.models import OrdemColheita
         self.client.force_authenticate(self.gestor)
-        pronto = self.plantar('5', data=date.today() - timedelta(days=45))  # data prevista: hoje
+        pronto = self.plantar('5', data=date.today() - timedelta(days=45))
         crescendo = self.plantar('5', data=date.today() - timedelta(days=10))
         self.assertEqual(self.client.get(f'{URL_LOTES}{pronto.pk}/').data['status'], Status.PRONTO)
         pronto.refresh_from_db()
-        self.assertEqual(pronto.status, Status.ATIVO)  # nada gravado
+        self.assertEqual(pronto.status, Status.ATIVO)
         self.assertFalse(OrdemColheita.objects.exists())
         self.assertEqual([l['id'] for l in self.client.get(URL_LOTES, {'status': 'PR'}).data], [pronto.pk])
         self.assertEqual([l['id'] for l in self.client.get(URL_LOTES, {'status': 'AT'}).data], [crescendo.pk])
@@ -166,7 +165,7 @@ class RotasProducaoTests(Base, APITestCase):
         self.assertEqual((lote.area_m2, lote.status, lote.observacoes), (Decimal('10'), Status.ATIVO, 'Ok'))
 
     def test_colheita_unica_encerra_e_calcula_a_perda(self):
-        lote = self.plantar('10')  # esperado 30 kg
+        lote = self.plantar('10')
         resposta = self.client.post('/api/colheita/', {'lote_id': lote.pk, 'quantidade_colhida': '26.5',
                                                        'encerrar': True})
         self.assertEqual(resposta.status_code, 201, resposta.data)
@@ -193,12 +192,12 @@ class RotasProducaoTests(Base, APITestCase):
         self.assertEqual([lote['codigo'] for lote in filtrado], [recente.codigo])
 
     def test_resumo_e_capacidade(self):
-        self.plantar('5', data=date.today() - timedelta(days=40))  # colhe em 5 dias
+        self.plantar('5', data=date.today() - timedelta(days=40))
         Mesa.objects.create(estufa=self.estufa, identificacao='A2', area_m2=30)
         resumo = self.client.get('/api/producao/resumo/').data
         self.assertEqual((resumo['area_total_m2'], resumo['area_ocupada_m2'], resumo['area_livre_m2']),
                          (Decimal('50'), Decimal('5'), Decimal('45')))
-        self.assertEqual(resumo['previsao_colheita']['7']['KG'], Decimal('13.5'))  # 15 kg × 90%
+        self.assertEqual(resumo['previsao_colheita']['7']['KG'], Decimal('13.5'))
         capacidade = self.client.get('/api/estrutura/capacidade/').data[0]
         self.assertEqual((capacidade['percentual_ocupacao'], capacidade['mesas'][0]['area_livre']), (10, Decimal('15')))
 
@@ -226,7 +225,6 @@ class AplicacaoManejoTests(Base, APITestCase):
         self.assertEqual(len(self.pendentes()), 1)
         movimento = MovimentacaoInsumo.objects.filter(insumo_id=self.adubo, origem_tipo='lote').get()
         self.assertEqual(movimento.origem_id, self.lote.pk)
-        # O mesmo previsto não pode ser respondido duas vezes
         repetido = self.client.post(f'{self.url}aplicar/', {
             'insumo': self.adubo.pk, 'quantidade': '0.1', 'item_padrao': self.item.pk,
             'data_prevista': pendente['data_prevista']})
@@ -247,10 +245,9 @@ class AplicacaoManejoTests(Base, APITestCase):
         self.assertEqual(resposta.status_code, 201, resposta.data)
         calcio.refresh_from_db()
         self.assertEqual(calcio.quantidade_atual, Decimal('4.97'))
-        self.assertEqual(len(self.pendentes()), 2)  # avulsa não responde a agenda
+        self.assertEqual(len(self.pendentes()), 2)
         historico = self.client.get(f'{self.url}manejos/').data['historico']
         self.assertEqual((historico[0]['insumo_nome'], historico[0]['item_padrao']), ('Solução A', None))
-        # Na linha do tempo a aplicação aparece uma vez (não uma linha por componente da mistura)
         tipos = [e['tipo'] for e in self.client.get(f'{self.url}historico/').data]
         self.assertEqual(tipos.count('MANEJO'), 1)
         self.assertNotIn('SAIDA_MANUTENCAO', tipos)
@@ -280,7 +277,7 @@ class AplicacaoManejoTests(Base, APITestCase):
 class PerdaQueEncerraTests(Base, APITestCase):
     def test_parcial_que_zera_o_esperado_pede_confirmacao(self):
         self.client.force_authenticate(self.gestor)
-        lote = self.plantar('10')  # 30 kg esperados
+        lote = self.plantar('10')
         url = f'{URL_LOTES}{lote.pk}/registrar_perda/'
         dados = {'motivo': 'PRAGA', 'quantidade': '30', 'unidade': 'KG'}
         resposta = self.client.post(url, dados)

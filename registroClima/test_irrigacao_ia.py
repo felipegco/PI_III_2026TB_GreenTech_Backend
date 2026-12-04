@@ -26,7 +26,6 @@ class BaseIrrigacaoIA(APITestCase):
         estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
         self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', area_m2=10)
         self.mesa2 = Mesa.objects.create(estufa=estufa, identificacao='A2', area_m2=10)
-        # Mesa fora de estufa (como a NF-AUTO) não tem válvula
         Mesa.objects.create(estufa=None, identificacao='NF-AUTO', area_m2=0)
 
         User = get_user_model()
@@ -95,7 +94,7 @@ class DecisaoDaMesaTests(BaseIrrigacaoIA):
     def test_manter_nao_gera_comando(self):
         self.automatico()
         self.valvula('ativa')
-        self.leitura(solo=55)  # faixa intermediária com válvula aberta: segue irrigando
+        self.leitura(solo=55)
         decisao = decidir_mesa(self.mesa)
         self.assertEqual(decisao.acao, DecisaoIrrigacao.Acao.MANTER_ABERTA)
         self.assertTrue(decisao.valvula_estava_aberta)
@@ -135,7 +134,6 @@ class RotasIrrigacaoIATests(BaseIrrigacaoIA):
         self.assertFalse(resposta.data['localizacao_configurada'])
         self.assertEqual(resposta.data['previsao_chuva']['chuva_mm'], 0.0)
         valvulas = {v['mesa']: v for v in resposta.data['valvulas']}
-        # A2 não tem sensor de solo nem comando: mesa sem válvula
         self.assertEqual(set(valvulas), {'A1'})
         self.assertEqual([m['mesa'] for m in resposta.data['mesas_sem_valvula']], ['A2'])
         self.assertEqual(valvulas['A1']['valvula_id'], 'VLV-A1')
@@ -207,7 +205,6 @@ class AcionamentoManualTests(BaseIrrigacaoIA):
         self.assertEqual((resposta.status_code, resposta.data['aberta']), (201, True))
         aberto = RegistroIrrigacao.objects.latest('id')
         self.assertIn('[MANUAL]', aberto.observacoes)
-        # 10 minutos aberta a 8 L/min
         RegistroIrrigacao.objects.filter(pk=aberto.pk).update(data_registro=aberto.data_registro - timedelta(minutes=10))
         resposta = self.client.post(URL_ACIONAR, {'mesa': self.mesa.pk, 'abrir': False})
         self.assertEqual((resposta.status_code, resposta.data['aberta']), (201, False))
@@ -245,13 +242,11 @@ class FaixaDaCulturaTests(BaseIrrigacaoIA):
 
     def test_limites_seguem_a_ficha_da_cultura(self):
         from registroClima.ia.modelo import FaixaSolo, prever
-        # 47 % está acima dos 40 % padrão, mas abaixo da mínima de 50 % do morango: irriga
         self.assertFalse(prever(47, 25, 70).irrigar)
         decisao = prever(47, 25, 70, faixa_solo=FaixaSolo(50, 75, 'Morango'))
         self.assertTrue(decisao.irrigar)
         self.assertIn('Faixa ideal (Morango): 50,0 a 75,0 %', decisao.justificativa)
         self.assertIn('lido 47,0', decisao.justificativa)
-        # Cultura de solo mais seco: 38 % ainda está dentro da faixa (30 a 55 %)
         self.assertFalse(prever(38, 25, 70, faixa_solo=FaixaSolo(30, 55)).irrigar)
 
     def test_mesa_com_duas_culturas_usa_a_mais_exigente(self):

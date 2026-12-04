@@ -12,5 +12,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 EXPOSE 8000
-# Instala dependências novas, aplica migrações e sobe o servidor
 CMD ["sh", "docker-entrypoint.sh"]

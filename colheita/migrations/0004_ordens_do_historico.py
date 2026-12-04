@@ -5,7 +5,6 @@ from django.db.models import Sum
 
 
 def criar_ordens(apps, schema_editor):
-    """Colheitas antigas ganham uma ordem já realizada (perda = esperado − colhido); lotes prontos, uma aberta."""
     Lote = apps.get_model('lotePlantio', 'LotePlantio')
     Ordem = apps.get_model('colheita', 'OrdemColheita')
     Colheita = apps.get_model('colheita', 'Colheita')
@@ -33,7 +32,6 @@ def remover_ordens(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('colheita', '0003_ordem_colheita'),
         ('lotePlantio', '0005_perda_producao'),

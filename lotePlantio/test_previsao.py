@@ -20,7 +20,6 @@ FICHA = {'tempo_medio_colheita': 45, 'temperatura_minima': 15, 'temperatura_maxi
 
 
 def amostras_sazonais(cultura, efeito_calor, base, janela, n=40, seed=1):
-    """n plantios ao longo de dois anos; efeito_calor < 0 = rende menos no verão."""
     rng = random.Random(seed)
     resultado = []
     for i in range(n):
@@ -50,7 +49,6 @@ class PreditorTests(SimpleTestCase):
         r = previsao.Preditor(amostras).prever(self.alface, date(2026, 1, 10), 20)
         self.assertEqual((r.origem, r.amostras, r.janela_dias), ('historico', 2, 4))
         self.assertAlmostEqual(r.aproveitamento, 0.8, places=1)
-        # Outra cultura, sem histórico, continua pela ficha
         self.assertEqual(previsao.Preditor(amostras).prever(self.tomate, date(2026, 1, 10), 20).origem, 'ficha')
 
     def test_floresta_aprende_o_efeito_da_estacao(self):
@@ -65,7 +63,7 @@ class PreditorTests(SimpleTestCase):
         tomate_verao, tomate_inverno = (modelo.prever(self.tomate, d, 20) for d in (verao, inverno))
         self.assertLess(alface_verao.aproveitamento + 0.08, alface_inverno.aproveitamento)
         self.assertGreater(tomate_verao.aproveitamento, tomate_inverno.aproveitamento + 0.05)
-        self.assertLess(alface_verao.atraso_dias, alface_inverno.atraso_dias)  # no calor o ciclo fecha antes
+        self.assertLess(alface_verao.atraso_dias, alface_inverno.atraso_dias)
         self.assertEqual((alface_verao.janela_dias, tomate_verao.janela_dias), (0, 30))
         self.assertLessEqual(alface_verao.minimo, alface_verao.aproveitamento)
         self.assertGreaterEqual(alface_verao.maximo, alface_verao.aproveitamento)
@@ -83,11 +81,9 @@ class PrevisaoSafraTests(APITestCase):
         self.mesa = Mesa.objects.create(estufa=estufa, identificacao='A1', area_m2=100)
         self.alface = Cultura.objects.create(nome_cultura='Alface', **FICHA)
         self.hoje = date.today()
-        # Histórico: rende 80% do esperado, começa 2 dias depois da data da ficha e colhe por 4 dias
         for _ in range(2):
             colheita_encerrada(self.alface, self.mesa, self.hoje - timedelta(days=80), '24', area_m2='10',
                                atraso=2, janela=4)
-        # Em cultivo: 30 kg pela ficha, data prevista amanhã -> colheita de hoje+3 a hoje+7, 24 kg previstos
         self.lote = lote_de_teste(self.alface, self.mesa, area_m2='10', data_plantio=self.hoje - timedelta(days=44))
 
     def disponibilidade(self, **params):
@@ -117,7 +113,6 @@ class PrevisaoSafraTests(APITestCase):
 
     def test_disponibilidade_pelos_cenarios(self):
         fim = (self.hoje + timedelta(days=7)).isoformat()
-        # Pessimista: 70% de 30 = 21 kg (faixa de ±10 pontos com pouco histórico)
         casos = {'20': 'GARANTIDO', '23': 'PROVAVEL', '30': 'INSUFICIENTE'}
         for quantidade, situacao in casos.items():
             resposta = self.disponibilidade(quantidade=quantidade, data=fim)
@@ -125,10 +120,8 @@ class PrevisaoSafraTests(APITestCase):
         resposta = self.disponibilidade(quantidade='30', data=fim).data
         self.assertEqual((resposta['colheita_ate_a_data'], resposta['falta']), (24.0, 6.0))
         self.assertIsNone(resposta['data_possivel'])
-        # 4,8 kg por dia a partir de hoje+3: 20 kg só no quinto dia da janela
         self.assertEqual(self.disponibilidade(quantidade='20', data=fim).data['data_possivel'],
                          self.hoje + timedelta(days=7))
-        # Antes da janela, só o estoque conta
         cedo = self.disponibilidade(quantidade='5', data=(self.hoje + timedelta(days=2)).isoformat()).data
         self.assertEqual((cedo['colheita_ate_a_data'], cedo['situacao']), (0, 'INSUFICIENTE'))
 

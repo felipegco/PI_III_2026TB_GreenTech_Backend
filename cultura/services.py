@@ -1,4 +1,3 @@
-"""Regras da ficha técnica: gravar a cultura com os insumos padrão e estimar o consumo de uma área."""
 from decimal import ROUND_FLOOR, Decimal
 
 from django.db import transaction
@@ -13,8 +12,6 @@ TRES_CASAS = Decimal('0.001')
 @transaction.atomic
 def salvar_ficha(dados: dict, insumos_padrao: list | None, instancia: Cultura | None = None,
                  unidades_venda: list | None = None) -> Cultura:
-    """Cria ou edita a cultura e substitui as listas de insumos padrão e de embalagens de venda
-    (None mantém a lista atual)."""
     cultura = instancia or Cultura()
     for campo, valor in dados.items():
         setattr(cultura, campo, valor)
@@ -28,8 +25,6 @@ def salvar_ficha(dados: dict, insumos_padrao: list | None, instancia: Cultura | 
 
 
 def salvar_insumos_padrao(cultura: Cultura, itens: list[dict]):
-    """Atualiza cada item no lugar (a chave é insumo + fase, única na ficha). Item que saiu da lista e já
-    foi aplicado no manejo fica desativado: o histórico das aplicações aponta para ele."""
     existentes = {(p.insumo_id, p.fase): p for p in cultura.insumos_padrao.all()}
     mantidos = set()
     for item in itens:
@@ -50,13 +45,10 @@ def salvar_insumos_padrao(cultura: Cultura, itens: list[dict]):
 
 
 def salvar_unidades_venda(cultura: Cultura, itens: list[dict]):
-    """Atualiza pelo id, cria as novas e tira as que saíram da lista. Embalagem já usada em colheita ou
-    estoque não some do histórico: fica desativada."""
     if sum(1 for item in itens if item.get('padrao')) > 1:
         raise RegraDeNegocio('Marque só uma embalagem como padrão.')
     existentes = {u.pk: u for u in cultura.unidades_venda.all()}
     mantidas = set()
-    # Padrão desmarcado primeiro: a regra "uma padrão por cultura" vale a cada gravação
     cultura.unidades_venda.update(padrao=False)
     for item in itens:
         unidade = existentes.get(item.get('id')) or UnidadeVenda(cultura=cultura)
@@ -76,7 +68,6 @@ def salvar_unidades_venda(cultura: Cultura, itens: list[dict]):
 
 
 def aplicacoes_no_ciclo(cultura: Cultura, padrao: CulturaInsumoPadrao) -> int:
-    """Plantio: uma vez. Manejo: a cada `periodicidade_dias`, sem contar o dia da colheita."""
     if padrao.fase == CulturaInsumoPadrao.Fase.PLANTIO:
         return 1
     return (cultura.tempo_medio_colheita - 1) // padrao.periodicidade_dias
@@ -87,7 +78,6 @@ def plantas_estimadas(cultura: Cultura, area_m2: Decimal) -> int:
 
 
 def consumo_estimado(cultura: Cultura, area_m2) -> dict:
-    """Para uma área: plantas, produção esperada e o que cada insumo padrão vai consumir no ciclo."""
     area_m2 = estoque.decimal(area_m2, 'área')
     if area_m2 <= 0:
         raise RegraDeNegocio('Informe uma área maior que zero.')
@@ -110,6 +100,5 @@ def consumo_estimado(cultura: Cultura, area_m2) -> dict:
         'plantas_estimadas': plantas_estimadas(cultura, area_m2),
         'producao_esperada_kg': (area_m2 * cultura.produtividade_media_kg_m2).quantize(TRES_CASAS),
         'itens': itens,
-        # Compara com o saldo de hoje (misturas pelos componentes)
         'faltantes': estoque.faltantes(necessidades),
     }

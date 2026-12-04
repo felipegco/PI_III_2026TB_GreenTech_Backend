@@ -27,10 +27,6 @@ def _numero(params, nome):
 
 
 class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
-    """
-    Catálogo. Filtros: ?busca=nome &categoria= &tolera_temp_acima_de=28 (máxima >= 28)
-    &tolera_umidade_acima_de=70 (umidade máxima >= 70) &ordering=nome|-nome|ciclo|-ciclo
-    """
     serializer_class = CulturaSerializer
     permission_classes = [IsAuthenticated, GestorEscreveTodosLeem]
 
@@ -51,9 +47,7 @@ class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
 
     @action(detail=False)
     def aproveitamento(self, request):
-        """GET /api/cultura/aproveitamento/ — por cultura com colheitas encerradas: quanto entrega do esperado
-        pela ficha (média das últimas 10) e quanto a ficha prevê (100% − perda padrão), para comparar."""
-        from lotePlantio.previsao import aproveitamento_por_cultura  # lotePlantio importa cultura
+        from lotePlantio.previsao import aproveitamento_por_cultura
 
         reais = aproveitamento_por_cultura()
         culturas = Cultura.objects.filter(pk__in=reais).order_by('nome_cultura')
@@ -63,7 +57,6 @@ class CulturaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
 
     @action(detail=True, url_path='consumo-estimado')
     def consumo_estimado(self, request, pk=None):
-        """GET /api/cultura/{id}/consumo-estimado/?area_m2=100"""
         return Response(services.consumo_estimado(self.get_object(), request.query_params.get('area_m2')))
 
     def destroy(self, request, *args, **kwargs):

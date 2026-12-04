@@ -1,8 +1,3 @@
-"""Leitura do XML da NF-e (modelo 55/65), o arquivo oficial que o fornecedor envia junto com a nota.
-
-Os campos têm nome fixo no leiaute da SEFAZ, então a leitura é exata para qualquer emissor.
-Usa defusedxml porque o arquivo vem do usuário (evita XML com entidades maliciosas).
-"""
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
@@ -20,12 +15,10 @@ OUTROS_DOCUMENTOS = {
 
 
 def _local(tag: str) -> str:
-    """'{http://www.portalfiscal.inf.br/nfe}nNF' -> 'nNF'."""
     return tag.rsplit("}", 1)[-1]
 
 
 def _filho(no, *caminho):
-    """Desce pelos nomes ignorando o namespace; None se algum nível não existir."""
     for nome in caminho:
         if no is None:
             return None
@@ -66,7 +59,7 @@ def ler(conteudo: bytes) -> dict:
 
     nota["numero"] = _texto(inf, "ide", "nNF")
     nota["serie"] = _texto(inf, "ide", "serie")
-    emissao = _texto(inf, "ide", "dhEmi") or _texto(inf, "ide", "dEmi")  # dEmi: leiaute 2.0
+    emissao = _texto(inf, "ide", "dhEmi") or _texto(inf, "ide", "dEmi")
     nota["dataEmissao"] = emissao[:10] if emissao else None
 
     nota["fornecedor"] = _texto(inf, "emit", "xNome") or _texto(inf, "emit", "xFant")

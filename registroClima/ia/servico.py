@@ -1,8 +1,3 @@
-"""
-Liga a árvore de decisão (modelo.py) aos dados do sistema: última leitura da mesa, estado da
-válvula e previsão de chuva da cidade. No modo automático a decisão vira um RegistroIrrigacao,
-que faz o papel do comando ao relé enquanto não há hardware.
-"""
 import logging
 
 from django.db import transaction
@@ -21,7 +16,6 @@ FLUXO_PADRAO_L_MIN = 8.0
 
 
 def valvula_da_mesa(mesa):
-    """(id da válvula, último registro). Sem registro ainda, a válvula é VLV-<id da mesa>."""
     ultimo = RegistroIrrigacao.objects.filter(mesa_id=mesa).order_by('-data_registro', '-id').first()
     return (ultimo.valvula_id if ultimo else f'VLV-{mesa.id:02d}'), ultimo
 
@@ -34,9 +28,7 @@ def ultima_leitura_com_solo(mesa):
 
 
 def faixa_solo_da_mesa(mesa):
-    """Faixa de umidade do solo da cultura plantada na mesa. Com mais de uma cultura vale a mais exigente
-    (a de mínima mais alta): ninguém fica sem água. Mesa vazia usa a faixa padrão do modelo (None)."""
-    from lotePlantio.models import STATUS_EM_CULTIVO  # lotePlantio importa mesa; evita ciclo no carregamento
+    from lotePlantio.models import STATUS_EM_CULTIVO
 
     culturas = {lote.cultura_id for lote in mesa.lotes_plantio.filter(status__in=STATUS_EM_CULTIVO)
                 .select_related('cultura_id')}
@@ -59,8 +51,6 @@ def muda_a_valvula(decisao):
 
 def registrar_decisao(mesa, *, umidade_solo, temperatura, umidade_ar, valvula_id, aberta, previsao,
                       modo=None, leitura=None, simulado=False, agora=None, pacote=None, faixa_solo=None):
-    """Consulta a árvore com as entradas dadas e grava a DecisaoIrrigacao (ainda sem acionar a válvula).
-    Os limites de umidade do solo são os da cultura plantada na mesa (ficha técnica)."""
     pacote = pacote or carregar_modelo()
     resultado = prever(
         umidade_solo=umidade_solo, temperatura=temperatura, umidade_ar=umidade_ar,
@@ -93,7 +83,6 @@ def registrar_decisao(mesa, *, umidade_solo, temperatura, umidade_ar, valvula_id
 
 
 def executar_decisao(decisao, fluxo_l_min=FLUXO_PADRAO_L_MIN, consumo_ciclo_l=0, agora=None):
-    """Transforma abrir/fechar em comando na válvula (RegistroIrrigacao). Manter não gera comando."""
     if not muda_a_valvula(decisao):
         return None
     status = 'ativa' if decisao.acao == DecisaoIrrigacao.Acao.ABRIR else 'inativa'
@@ -117,10 +106,6 @@ def executar_decisao(decisao, fluxo_l_min=FLUXO_PADRAO_L_MIN, consumo_ciclo_l=0,
 
 @transaction.atomic
 def decidir_mesa(mesa, executar=None, previsao=None, agora=None):
-    """
-    Decide a válvula de uma mesa pela última leitura com umidade do solo. Sem ela não há como
-    decidir: devolve None. `executar` padrão segue o modo (só o automático aciona a válvula).
-    """
     leitura = ultima_leitura_com_solo(mesa)
     if leitura is None:
         return None
@@ -148,7 +133,6 @@ def decidir_mesa(mesa, executar=None, previsao=None, agora=None):
 
 
 def decidir_todas(executar=None):
-    """Uma decisão por mesa instalada em estufa. A previsão de chuva é consultada uma vez só."""
     previsao = previsao_chuva()
     decisoes = []
     for mesa in Mesa.objects.filter(estufa__isnull=False).order_by('id'):
@@ -159,9 +143,6 @@ def decidir_todas(executar=None):
 
 
 def ao_receber_leitura(leitura):
-    """Gatilho da irrigação: cada leitura com umidade do solo de uma mesa em estufa faz a IA decidir na hora.
-    No automático a válvula é acionada; no manual a sugestão aparece no painel. Uma falha aqui nunca
-    impede a leitura de ser gravada (o sensor não pode perder dado por causa da IA)."""
     if leitura.umidade_solo is None or leitura.mesa_id.estufa_id is None:
         return None
     try:

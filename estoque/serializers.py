@@ -13,7 +13,6 @@ class ProdutoEstoqueSerializer(serializers.ModelSerializer):
     unidade_venda_nome = serializers.CharField(source='unidade_venda.nome', read_only=True, default=None)
     quantidade_base_por_unidade = serializers.DecimalField(source='unidade_venda.quantidade_base', max_digits=10,
                                                            decimal_places=3, read_only=True, default=None)
-    # Saldo convertido para kg (ou unidades) da cultura, para somar embalagens diferentes
     saldo_na_unidade_base = serializers.SerializerMethodField()
 
     class Meta:

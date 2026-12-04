@@ -33,7 +33,7 @@ class FichaTecnicaTests(TestCase):
             self.assertIn(campo_com_erro, erro.exception.message_dict)
 
     def test_plantas_por_m2_pelo_espacamento(self):
-        self.assertEqual(cultura().plantas_por_m2, Decimal('16.00'))  # 25 cm × 25 cm
+        self.assertEqual(cultura().plantas_por_m2, Decimal('16.00'))
         self.assertEqual(cultura('Tomate', espacamento_entre_plantas_cm=40,
                                  espacamento_entre_linhas_cm=100).plantas_por_m2, Decimal('2.50'))
 
@@ -47,7 +47,7 @@ class FichaTecnicaTests(TestCase):
                                 periodicidade_dias=7).full_clean()
 
     def test_consumo_estimado_confere_com_a_conta_manual(self):
-        alface = cultura()  # ciclo de 45 dias
+        alface = cultura()
         espuma = Insumo.objects.create(nome='Espuma', unidade='placa', quantidade_atual=10)
         adubo = Insumo.objects.create(nome='Adubo', unidade='kg', quantidade_atual=1)
         CulturaInsumoPadrao.objects.create(cultura=alface, insumo=espuma, quantidade_por_m2='0.05', fase='PLANTIO')
@@ -58,7 +58,6 @@ class FichaTecnicaTests(TestCase):
         self.assertEqual(resultado['producao_esperada_kg'], Decimal('300'))
         plantio, manejo = resultado['itens']
         self.assertEqual((plantio['por_aplicacao'], plantio['total_no_ciclo']), (Decimal('5'), Decimal('5')))
-        # Aplicações nos dias 7, 14, ..., 42: 6 vezes 1 kg
         self.assertEqual((manejo['aplicacoes_no_ciclo'], manejo['total_no_ciclo']), (6, Decimal('6')))
         self.assertEqual([(f['insumo'], f['falta']) for f in resultado['faltantes']], [('Adubo', Decimal('5'))])
 
@@ -110,7 +109,6 @@ class RotaCulturaTests(APITestCase):
         self.assertEqual(len(resposta.data['insumos_padrao']), 3)
         self.assertEqual(resposta.data['plantas_por_m2'], '16.00')
 
-        # Editar com outra lista substitui a ficha inteira
         cultura_id = resposta.data['id']
         resposta = self.client.patch(f'{URL}{cultura_id}/', {'insumos_padrao': [
             {'insumo': self.adubo.pk, 'quantidade_por_m2': '0.02', 'fase': 'MANUTENCAO', 'periodicidade_dias': 7},
@@ -174,7 +172,6 @@ class RotaCulturaTests(APITestCase):
                                    identificacao='M', area_m2=5)
         lote = lote_de_teste(alface, mesa, data_plantio=date.today() - timedelta(days=10))
         ManejoExecucao.objects.create(lote=lote, item_padrao=manejo, data=date.today())
-        # Mudar a dose atualiza o mesmo item; tirar da lista desativa (o manejo já feito continua no histórico)
         url = f'{URL}{alface.pk}/'
         resposta = self.client.patch(url, {'insumos_padrao': [
             {'insumo': self.adubo.pk, 'quantidade_por_m2': '0.02', 'fase': 'MANUTENCAO', 'periodicidade_dias': 7},
@@ -198,11 +195,11 @@ class RotaCulturaTests(APITestCase):
         mesa = Mesa.objects.create(estufa=Estufa.objects.create(nome_setor='E', tipo_cultivo='x', area_m2=10),
                                    identificacao='M', area_m2=10)
         plantio = date.today() - timedelta(days=80)
-        for colhido in ('27', '28.5'):  # esperado 30: 90% e 95%
+        for colhido in ('27', '28.5'):
             colheita_encerrada(alface, mesa, plantio, colhido, area_m2='10')
         resposta = self.client.get(f'{URL}aproveitamento/')
         self.assertEqual(resposta.status_code, 200)
-        self.assertEqual(len(resposta.data), 1)  # tomate ainda sem colheita
+        self.assertEqual(len(resposta.data), 1)
         linha = resposta.data[0]
         self.assertEqual((linha['cultura_nome'], linha['colheitas'], linha['aproveitamento']), ('Alface', 2, 0.925))
         self.assertEqual(linha['esperado_pela_ficha'], 0.9)

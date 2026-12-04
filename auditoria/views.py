@@ -11,7 +11,6 @@ from .serializers import LogAuditoriaSerializer
 
 
 def filtrar_logs(queryset, params):
-    """?tipo=&usuario=&entidade=&entidade_id=&inicio=AAAA-MM-DD&fim=AAAA-MM-DD&busca=texto"""
     if params.get('tipo'):
         queryset = queryset.filter(tipo__in=params['tipo'].split(','))
     if params.get('usuario'):
@@ -30,7 +29,6 @@ def filtrar_logs(queryset, params):
 
 
 class LogAuditoriaViewSet(viewsets.ReadOnlyModelViewSet):
-    """Somente leitura e só para gestores. GET /api/auditoria/ e /api/auditoria/csv/ (mesmos filtros)."""
     serializer_class = LogAuditoriaSerializer
     permission_classes = [SomenteGestor]
 
@@ -42,7 +40,7 @@ class LogAuditoriaViewSet(viewsets.ReadOnlyModelViewSet):
     def csv(self, request):
         resposta = HttpResponse(content_type='text/csv; charset=utf-8')
         resposta['Content-Disposition'] = 'attachment; filename="auditoria.csv"'
-        resposta.write('﻿')  # BOM: o Excel abre os acentos certos
+        resposta.write('﻿')
         escritor = csv.writer(resposta, delimiter=';')
         escritor.writerow(['Data e hora', 'Usuário', 'Tipo', 'Entidade', 'ID', 'Descrição'])
         for log in self.get_queryset():

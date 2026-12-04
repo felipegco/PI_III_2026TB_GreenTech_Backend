@@ -12,11 +12,6 @@ def pode_configurar(usuario):
 
 
 class LocalizacaoView(APIView):
-    """
-    GET  /api/configuracao/localizacao/ → {configurada, pode_editar, localizacao}
-    PUT  /api/configuracao/localizacao/ → grava a cidade (gerentes e administradores)
-    """
-
     def resposta(self, request, localizacao, codigo=status.HTTP_200_OK):
         return Response({
             'configurada': localizacao is not None,
@@ -38,8 +33,6 @@ class LocalizacaoView(APIView):
 
 
 class BuscaCidadesView(APIView):
-    """GET /api/configuracao/cidades/?q=mogi → cidades brasileiras com coordenadas (Open-Meteo)."""
-
     def get(self, request):
         termo = (request.query_params.get('q') or '').strip()
         if len(termo) < 3:

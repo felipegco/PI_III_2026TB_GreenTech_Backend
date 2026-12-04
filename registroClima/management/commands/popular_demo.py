@@ -34,8 +34,6 @@ from registroClima.simulacao import PREFIXO_SIMULADO
 
 AT, CO, PE = LotePlantio.StatusPlantio.ATIVO, LotePlantio.StatusPlantio.COLHIDO, LotePlantio.StatusPlantio.PERDIDO
 
-# nome, categoria, ciclo (dias), temp. mín./máx. (°C), umidade mín./máx. (%), espaçamento entre plantas e
-# entre linhas (cm), produtividade (kg/m²), perda padrão (%), unidade de venda, descrição
 CULTURAS = [
     ('Alface Crespa', 'folhosa', 45, 15, 24, 55, 85, 25, 25, 3.0, 10, 'UN',
      'Folhosa de ciclo curto, cultivada em perfis NFT.'),
@@ -51,19 +49,16 @@ CULTURAS = [
      'Ciclo longo; exige solo úmido e boa luminosidade.'),
 ]
 
-# Faixa de umidade do solo (%) que a IA da irrigação usa: abaixo da mínima irriga, vai até a máxima
 UMIDADE_SOLO = {
     'Alface Crespa': (45, 70), 'Rúcula': (45, 70), 'Manjericão': (35, 60),
     'Tomate Cereja': (40, 65), 'Morango': (45, 70), 'Pimentão': (40, 65),
 }
 
-# Receita da solução nutritiva (kg de cada sal por litro pronto)
 MISTURAS = [
     ('Solução Nutritiva Padrão', 'L', [('Nitrato de Cálcio', 0.0008), ('Nitrato de Potássio', 0.0005),
                                        ('Sulfato de Magnésio', 0.0004), ('MAP Purificado', 0.0002)]),
 ]
 
-# Ficha técnica: cultura -> [(insumo, quantidade por m², fase, a cada N dias no manejo)]
 INSUMOS_PADRAO = {
     'Alface Crespa': [('Espuma Fenólica', 0.05, 'PLANTIO', None), ('Solução Nutritiva Padrão', 5, 'MANUTENCAO', 7)],
     'Rúcula': [('Espuma Fenólica', 0.15, 'PLANTIO', None), ('Solução Nutritiva Padrão', 4, 'MANUTENCAO', 7)],
@@ -76,7 +71,6 @@ INSUMOS_PADRAO = {
     'Pimentão': [('Fibra de Coco', 0.5, 'PLANTIO', None), ('Solução Nutritiva Padrão', 8, 'MANUTENCAO', 7)],
 }
 
-# nome, tipo de cultivo, área (m²), mesas (identificação, área em m², tem sensor de solo e válvula)
 ESTUFAS = [
     ('Estufa A - Folhosas', 'Hidroponia NFT', 120, [('A1', 24, False), ('A2', 24, False),
                                                     ('A3', 24, False), ('A4', 24, False)]),
@@ -85,7 +79,6 @@ ESTUFAS = [
     ('Estufa C - Berçário', 'Mudas em bandejas', 40, [('C1', 15, True), ('C2', 15, True)]),
 ]
 
-# mesa, cultura, dias desde o plantio, área (m²). C2 (berçário) divide a mesa entre dois lotes.
 LOTES_EM_CULTIVO = [
     ('A1', 'Alface Crespa', 46, 24),
     ('A2', 'Rúcula', 21, 20),
@@ -98,7 +91,6 @@ LOTES_EM_CULTIVO = [
     ('C2', 'Rúcula', 5, 5),
 ]
 
-# mesa, cultura, dias desde o plantio, dias desde a colheita, área (m²), fração do esperado que foi colhida
 LOTES_COLHIDOS = [
     ('A1', 'Alface Crespa', 98, 52, 24, 0.94),
     ('A2', 'Rúcula', 62, 26, 20, 0.90),
@@ -106,10 +98,6 @@ LOTES_COLHIDOS = [
     ('A4', 'Alface Crespa', 51, 6, 24, 0.95),
 ]
 
-# Safras anteriores ao sistema (só produção e colheita, sem estoque nem insumos da época), base da previsão de
-# safra: cultura -> (dias entre plantios, área (m²), mesas em rodízio, colheitas por lote, janela de colheita
-# (dias), efeito do calor no aproveitamento, efeito do calor no ciclo (dias)). No verão a alface e a rúcula
-# rendem menos e o morango sofre; tomate, pimentão e manjericão gostam de calor e fecham o ciclo antes.
 SAFRAS_ANTERIORES = {
     'Alface Crespa': (21, 24, ('A1', 'A2', 'A3', 'A4'), 1, 0, -0.08, -3),
     'Rúcula': (28, 20, ('A2', 'A3'), 1, 0, -0.07, -2),
@@ -118,14 +106,12 @@ SAFRAS_ANTERIORES = {
     'Morango': (40, 12, ('B2',), 6, 40, -0.08, 4),
     'Pimentão': (40, 14, ('B3', 'B1'), 4, 30, 0.06, -6),
 }
-SAFRAS_DE, SAFRAS_ATE = 640, 110  # plantios entre 640 e 110 dias atrás (quase dois anos)
+SAFRAS_DE, SAFRAS_ATE = 640, 110
 
-# mesa, cultura, dias desde o plantio, dias desde a perda, área (m²), motivo
 LOTES_PERDIDOS = [
     ('A3', 'Rúcula', 56, 40, 20, 'Infestação de pulgão detectada tarde; lote descartado.'),
 ]
 
-# Embalagens de venda (a primeira é a padrão): nome, quantidade na unidade base da cultura (kg ou unidade)
 UNIDADES_VENDA = {
     'Alface Crespa': [('Unidade', 1), ('Caixa com 12 pés', 12)],
     'Rúcula': [('Maço 200 g', 0.2), ('Caixa 2 kg', 2)],
@@ -135,17 +121,14 @@ UNIDADES_VENDA = {
     'Pimentão': [('Caixa 10 kg', 10)],
 }
 
-# Perdas no cultivo: (mesa, cultura), quantidade, unidade (KG ou UN = plantas), motivo, descrição, dias atrás
 PERDAS_PARCIAIS = [
     (('B1', 'Tomate Cereja'), 6, 'UN', 'DOENCA', 'Requeima em plantas da ponta da bancada.', 12),
     (('B2', 'Morango'), 3, 'KG', 'PRAGA', 'Ácaro-rajado; frutos descartados.', 9),
     (('A3', 'Alface Crespa'), 20, 'UN', 'IRRIGACAO', 'Entupimento no perfil 3 por dois dias.', 5),
 ]
 
-# Colheitas parciais do morango (kg, dias atrás)
 COLHEITAS_PARCIAIS_MORANGO = [(9.5, 6), (7.25, 2)]
 
-# Saídas do produto colhido: cultura, embalagem, quantidade, tipo, justificativa
 SAIDAS_PRODUTO = [
     ('Alface Crespa', 'Unidade', 300, 'SAIDA_VENDA', 'Pedido do Hortifruti Central', 5),
     ('Rúcula', 'Maço 200 g', 60, 'SAIDA_VENDA', 'Feira de sábado', 23),
@@ -154,8 +137,6 @@ SAIDAS_PRODUTO = [
     ('Morango', 'Bandeja 250 g', 4, 'SAIDA_PERDA', 'Bandejas amassadas no transporte', 1),
 ]
 
-# nome, tipo, unidade, estoque mínimo, fornecedor, dias até vencer, compras (dias atrás, quantidade),
-# consumo por dia útil no início do histórico, fator do consumo no fim (1,6 = consumo 60% maior hoje)
 INSUMOS = [
     ('Nitrato de Cálcio', 'FE', 'kg', 10, 'AgroNutri Distribuidora', 540,
      [(90, 25), (60, 25), (30, 25), (12, 15)], 1.0, 1.6),
@@ -171,7 +152,6 @@ INSUMOS = [
 ]
 HISTORICO_INSUMOS_DIAS = 90
 
-# nome, CPF, telefone, usuário, grupo
 EQUIPE = [
     ('Carla Mendes', '321.654.987-00', '(19) 99812-4410', 'carla.mendes', 'gerente'),
     ('Rafael Souza', '456.789.123-11', '(19) 99745-2290', 'rafael.souza', 'operador'),
@@ -211,7 +191,6 @@ class Command(BaseCommand):
         self._criar_fichas_tecnicas()
         self._criar_lotes()
         leituras, irrigacoes, decisoes = self._criar_historico_clima(opts['dias'])
-        # A demonstração mostra a IA no comando das válvulas, ligada pela gerente
         ModoIrrigacao.objects.update_or_create(pk=1, defaults={
             'modo': ModoIrrigacao.Modo.AUTOMATICO_IA, 'atualizado_por': User.objects.get(username='carla.mendes'),
         })
@@ -232,14 +211,12 @@ class Command(BaseCommand):
                        ProdutoEstoque, Colheita, OrdemColheita, Estoque, ManejoExecucao, PerdaProducao,
                        MovimentacaoInsumo, UnidadeVenda, CulturaInsumoPadrao, InsumoComponente, Insumo, LotePlantio, Mesa, Estufa, Cultura):
             modelo.objects.all().delete()
-        # Funcionários ligados a um login (como o do admin) continuam existindo
         Funcionario.objects.filter(usuario__isnull=True).delete()
 
     def _dia(self, dias_atras):
         return self.hoje - timedelta(days=dias_atras)
 
     def _momento(self, dias_atras, hora):
-        """Data e hora local de N dias atrás, sem passar do momento atual."""
         momento = timezone.make_aware(datetime.combine(self._dia(dias_atras), time(hora)))
         return min(momento, self.agora)
 
@@ -279,7 +256,6 @@ class Command(BaseCommand):
         }
 
     def _criar_fichas_tecnicas(self):
-        """Misturas (receitas) e os insumos padrão de cada cultura, que o plantio e o manejo vão baixar."""
         insumos = {i.nome: i for i in Insumo.objects.all()}
         for nome, unidade, receita in MISTURAS:
             mistura = Insumo.objects.create(nome=nome, tipo=Insumo.TipoInsumo.MISTURA, unidade=unidade)
@@ -307,8 +283,6 @@ class Command(BaseCommand):
         return mesas
 
     def _novo_lote(self, mesa, cultura, dias, area, status=AT):
-        """Lote histórico com a mesma estimativa do LoteService (a demonstração não baixa insumos do passado:
-        o consumo de 90 dias dos insumos já representa plantios e manejos confirmados)."""
         cultura, plantio, area = self.culturas[cultura], self._dia(dias), Decimal(str(area))
         estimativa = producao.estimar(cultura, area, plantio)
         lote = LotePlantio.objects.create(
@@ -318,7 +292,6 @@ class Command(BaseCommand):
             unidade_producao=estimativa.unidade, status=status,
         )
         if status == AT:
-            # Manejos antigos já confirmados pela equipe; os dos últimos 3 dias esperam o operador (sugestões)
             quem = [self._funcionario('rafael.souza'), self._funcionario('bruna.lima')]
             for item in cultura.insumos_padrao.filter(fase='MANUTENCAO').select_related('insumo'):
                 ManejoExecucao.objects.bulk_create(
@@ -336,13 +309,11 @@ class Command(BaseCommand):
                 for i, (nome, qtd) in enumerate(embalagens))
 
     def _colher(self, lote, quantidade, quem, dias_atras, encerrar):
-        """Pelo ColheitaService: ordem, colheita na embalagem padrão e entrada no estoque do produto."""
         padrao = lote.cultura_id.unidades_venda.filter(padrao=True).first()
         ordem = colheitas.abrir_ordem(lote, usuario=None)
         colheita = colheitas.registrar_colheita(ordem, usuario=self._funcionario(quem).usuario,
                                                 quantidade_colhida=quantidade, unidade_venda=padrao,
                                                 data=self._dia(dias_atras), encerrar=encerrar)
-        # Histórico: a ordem foi aberta na data prevista e encerrada no dia da colheita, não hoje
         datas = {'criada_em': self._momento(max(dias_atras, (self.hoje - lote.data_prevista_colheita).days), 7)}
         if encerrar:
             datas['encerrada_em'] = self._momento(dias_atras, 17)
@@ -350,8 +321,6 @@ class Command(BaseCommand):
         return colheita
 
     def _criar_safras_anteriores(self):
-        """Lotes já encerrados de antes do sistema, com efeito da estação no rendimento e no ciclo. Gravados
-        direto (ordem realizada e colheitas a granel), sem movimentar estoque: o produto já foi vendido."""
         plantios = []
         for nome, (intervalo, area, mesas, n_colheitas, janela, efeito_rend, efeito_ciclo) in SAFRAS_ANTERIORES.items():
             for i, dias in enumerate(range(SAFRAS_DE - self.rng.randint(0, intervalo), SAFRAS_ATE, -intervalo)):
@@ -360,7 +329,6 @@ class Command(BaseCommand):
         rafael = self._funcionario()
         for plantio, nome, mesa, area, n_colheitas, janela, efeito_rend, efeito_ciclo in sorted(plantios):
             cultura, area = self.culturas[nome], Decimal(area)
-            # +1 no meio de janeiro (pico do verão), -1 no meio de julho
             calor = math.cos(2 * math.pi * (plantio.timetuple().tm_yday - 15) / 365.25)
             base = 1 - float(cultura.fator_perda_padrao_pct) / 100
             fracao = min(max(base + efeito_rend * calor + self.rng.gauss(0, 0.025), 0.55), 1.0)
@@ -387,7 +355,6 @@ class Command(BaseCommand):
                 esperado=esperado, colhido=colhido, perda=perda,
                 perda_pct=(perda * 100 / esperado).quantize(Decimal('0.01')),
             )
-            # Colheitas espaçadas na janela; a última leva o que sobrou do arredondamento
             partes, casas = [], Decimal('1' if unidade == 'UN' else '0.1')
             for k in range(n_colheitas):
                 dia = primeira + timedelta(days=round(duracao * k / max(n_colheitas - 1, 1)))
@@ -400,7 +367,6 @@ class Command(BaseCommand):
     def _criar_lotes(self):
         self._criar_unidades_venda()
         self._criar_safras_anteriores()
-        # Primeiro os encerrados: o aproveitamento histórico deles corrige a estimativa dos que estão em cultivo
         for mesa, cultura, dias, dias_colheita, area, fracao in LOTES_COLHIDOS:
             lote = self._novo_lote(mesa, cultura, dias, area)
             casas = Decimal('1' if lote.unidade_producao == 'UN' else '0.1')
@@ -419,25 +385,21 @@ class Command(BaseCommand):
             producao.registrar_perda(lotes[(mesa, cultura)], quantidade=quantidade, unidade=unidade, motivo=motivo,
                                      descricao=descricao, data=self._dia(dias),
                                      usuario=self._funcionario('bruna.lima').usuario)
-        # Morango é colhido várias vezes: ordem aberta com duas colheitas parciais
         for quantidade, dias in COLHEITAS_PARCIAIS_MORANGO:
             self._colher(lotes[('B2', 'Morango')], quantidade, 'bruna.lima', dias, encerrar=False)
         self._vender()
 
     def _vender(self):
-        """Parte do produto colhido já saiu: vendas e uma perda pós-colheita."""
         for cultura, embalagem, quantidade, tipo, justificativa, dias in SAIDAS_PRODUTO:
             produto = ProdutoEstoque.objects.get(cultura=self.culturas[cultura], unidade_venda__nome=embalagem)
             saida = produto_estoque.registrar_saida(produto, quantidade, tipo=tipo, justificativa=justificativa,
                                                     usuario=self._funcionario('carla.mendes').usuario)
             MovimentoProduto.objects.filter(pk=saida.pk).update(data_hora=self._momento(dias, 15))
-        # Entradas na data da colheita que as gerou (o service grava a hora em que roda)
         for movimento in MovimentoProduto.objects.filter(colheita__isnull=False).select_related('colheita'):
             dias = (self.hoje - movimento.colheita.data_colheita).days
             MovimentoProduto.objects.filter(pk=movimento.pk).update(data_hora=self._momento(dias, 16))
 
     def _movimentar_insumo(self, insumo, tipo, quantidade, quando, motivo, quem='rafael.souza'):
-        """Pelo EstoqueService, como na tela: saldo, histórico e auditoria saem coerentes."""
         usuario = self._funcionario(quem).usuario
         if tipo in estoque.ENTRADAS:
             estoque.registrar_entrada(insumo, quantidade, usuario=usuario, tipo=tipo, motivo=motivo, momento=quando)
@@ -445,7 +407,6 @@ class Command(BaseCommand):
             estoque.registrar_saida(insumo, quantidade, usuario=usuario, tipo=tipo, motivo=motivo, momento=quando)
 
     def _criar_insumos(self):
-        """90 dias de compras e de consumo em dias úteis, base da previsão de fim de estoque (RF09)."""
         for nome, tipo, unidade, minimo, fornecedor, vence_em, compras, base, fator in INSUMOS:
             insumo = Insumo.objects.create(
                 nome=nome, tipo=tipo, unidade=unidade, estoque_minimo=minimo, fornecedor=fornecedor,
@@ -459,8 +420,7 @@ class Command(BaseCommand):
                     self._movimentar_insumo(insumo, estoque.Tipo.ENTRADA_NOTA, compras[dias_atras],
                                             self._momento(dias_atras, 7), 'Compra (nota fiscal)', quem='carla.mendes')
                 if self._dia(dias_atras).weekday() >= 5:
-                    continue  # sem preparo de solução no fim de semana
-                # Consumo cresce em linha reta do início ao fim do histórico, com variação do dia a dia
+                    continue
                 progresso = 1 - dias_atras / HISTORICO_INSUMOS_DIAS
                 usado = round(min(base * (1 + (fator - 1) * progresso) * self.rng.uniform(0.75, 1.25), saldo), 2)
                 if usado <= 0:
@@ -473,7 +433,6 @@ class Command(BaseCommand):
                                         'Frasco danificado no transporte', quem='bruna.lima')
 
     def _eventos(self):
-        """Anomalias planejadas: (mesas, início, fim, efeito). As do fim do período ficam com alerta ativo."""
         return [
             (('A1', 'A3'), self._momento(4, 12), self._momento(4, 16), 'calor'),
             (('B1', 'B2', 'B3'), self._momento(2, 3), self._momento(2, 6), 'frio'),
@@ -483,7 +442,6 @@ class Command(BaseCommand):
         ]
 
     def _previsao(self, momento, cidade):
-        """Previsão de chuva das 6 h seguintes: seca no período, com uma frente de chuva ontem."""
         if self._momento(1, 6) <= momento <= self._momento(1, 18):
             return PrevisaoChuva(9.5, 85, 6, True, cidade)
         return PrevisaoChuva(0.0, self.rng.randint(0, 15), 6, True, cidade)
@@ -504,7 +462,6 @@ class Command(BaseCommand):
             faixa, _ = faixa_da_mesa(mesa)
             centro = (faixa['temp_min'] + faixa['temp_max']) / 2
             amplitude = (faixa['temp_max'] - faixa['temp_min']) / 2 * 0.5
-            # Faixa de umidade do solo da cultura plantada (a mesma que a IA usa)
             faixa_solo = faixa_solo_da_mesa(mesa) or FaixaSolo(40, 65)
             solo = self.rng.uniform(faixa_solo.minima + 10, faixa_solo.maxima + 3) if mesa.tem_solo else None
             secagem = self.rng.uniform(0.3, 0.4)
@@ -514,7 +471,7 @@ class Command(BaseCommand):
             for momento in momentos:
                 local = timezone.localtime(momento)
                 hora = local.hour + local.minute / 60
-                ciclo_dia = math.sin(2 * math.pi * (hora - 9) / 24)  # pico às 15h, mínimo às 3h
+                ciclo_dia = math.sin(2 * math.pi * (hora - 9) / 24)
                 efeito = next((e for m, ini, fim, e in eventos if identificacao in m and ini <= momento <= fim), None)
 
                 temperatura = min(max(centro + amplitude * ciclo_dia + self.rng.gauss(0, 0.4),
@@ -536,7 +493,7 @@ class Command(BaseCommand):
                 if solo is not None:
                     solo = max(solo - secagem * (1.4 if sol else 0.6), 20)
                     if identificacao == 'B2' and momento == self.agora:
-                        solo = faixa_solo.minima - 8.6  # termina com o solo seco e a válvula recém-aberta
+                        solo = faixa_solo.minima - 8.6
 
                 leitura = RegistroClima.objects.create(
                     mesa_id=mesa, data_registro=momento,
@@ -553,8 +510,6 @@ class Command(BaseCommand):
                 total_leituras += 1
                 abertos = {a.parametro for a in gerar_alertas(leitura)}
 
-                # Problema que sumiu na leitura nova: a equipe confere e resolve (os das últimas 2 h ainda não,
-                # para a tela mostrar o aviso de "voltou ao normal")
                 if momento <= self.agora - timedelta(hours=2):
                     for alerta in Alerta.objects.filter(mesa_id=mesa, status=Alerta.Status.ATIVO).exclude(
                             parametro__in=abertos):
@@ -565,7 +520,6 @@ class Command(BaseCommand):
 
                 if solo is None:
                     continue
-                # A árvore de decisão (RF10) comanda a válvula a cada leitura
                 previsao = self._previsao(momento, cidade)
                 decisao = registrar_decisao(
                     mesa, umidade_solo=solo, temperatura=temperatura, umidade_ar=umidade, valvula_id=valvula,
@@ -580,8 +534,7 @@ class Command(BaseCommand):
                     estado = 'ativa'
                     total_irrigacoes += 1
                     if momento == self.agora:
-                        continue  # irrigação em andamento
-                    # Ao fim do ciclo o solo está úmido e a IA manda fechar
+                        continue
                     solo = max(solo + duracao * self.rng.uniform(1.6, 1.9), faixa_solo.maxima + 0.5 + self.rng.uniform(0, 4))
                     fim = momento + timedelta(minutes=1 + duracao)
                     fechamento = registrar_decisao(

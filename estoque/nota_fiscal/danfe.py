@@ -1,15 +1,3 @@
-"""Leitura do DANFE (PDF da NF-e) pela posição das palavras na página.
-
-O DANFE segue o leiaute da SEFAZ: os campos ficam em caixas com o rótulo em cima ("DATA DE EMISSAO")
-e o valor logo abaixo, e os produtos numa tabela com títulos de coluna. Em vez de achatar o PDF em
-texto e casar regex (que quebra quando um emissor muda a ordem ou o número de colunas), aqui:
-
-- o valor de um campo é o texto logo abaixo do seu rótulo, dentro da mesma faixa horizontal;
-- as colunas da tabela saem da posição dos títulos, e cada palavra vai para a coluna onde está o seu centro;
-- uma linha com código novo começa um item; sem código, continua a descrição do item anterior.
-
-Só funciona em PDF com texto (gerado pelo emissor). PDF escaneado não tem palavras para posicionar.
-"""
 import io
 import re
 from datetime import datetime
@@ -19,18 +7,14 @@ import pdfplumber
 from . import chave as chave_nfe
 from .comum import CNPJ, NotaFiscalErro, compacto, conferir_itens, nota_vazia, numero_br, so_digitos
 
-ESPACO_ENTRE_CELULAS = 6.0  # pt: espaço maior que isso entre títulos separa colunas
+ESPACO_ENTRE_CELULAS = 6.0
 
 FIM_DA_TABELA = ("DADOSADICIONAIS", "CALCULODOISSQN", "DADOSDOISSQN", "INFORMACOESCOMPLEMENTARES",
                  "RESERVADOAOFISCO")
 
 
-# ---------------------------------------------------------------- palavras e linhas
-
 def _linhas(palavras):
-    """Agrupa as palavras em linhas, da esquerda para a direita. Palavras que se sobrepõem na vertical
-    estão na mesma linha, mesmo um pouco acima ou abaixo (título de coluna quebrado: "CSOS" / "N")."""
-    linhas = []  # [topo, base, palavras]
+    linhas = []
     for p in sorted(palavras, key=lambda w: (w["top"], w["x0"])):
         atual = linhas[-1] if linhas else None
         if atual and p["top"] < atual[1] - 1 and p["bottom"] > atual[0] + 1:
@@ -46,7 +30,6 @@ def _texto_linha(linha) -> str:
 
 
 def _celulas(linha):
-    """Junta palavras vizinhas da mesma linha em células ("VALOR" + "TOTAL" -> "VALOR TOTAL")."""
     celulas = []
     for p in linha:
         if celulas and p["x0"] - celulas[-1]["x1"] <= ESPACO_ENTRE_CELULAS:
@@ -57,16 +40,12 @@ def _celulas(linha):
     return celulas
 
 
-# ---------------------------------------------------------------- campos do cabeçalho
-
 def _abaixo_do_rotulo(palavras, rotulos):
-    """Texto logo abaixo do primeiro rótulo encontrado (ex.: 'DATA DE EMISSAO' -> '15/09/2026')."""
     alvos = [compacto(r) for r in rotulos]
     for linha in _linhas(palavras):
         for celula in _celulas(linha):
             if compacto(celula["text"]) not in alvos:
                 continue
-            # A caixa do valor vai do início do rótulo até o próximo rótulo da mesma linha
             vizinhos = [c["x0"] for c in _celulas(linha) if c["x0"] > celula["x1"]]
             limite = min(vizinhos) if vizinhos else float("inf")
             abaixo = [p for p in palavras
@@ -78,8 +57,6 @@ def _abaixo_do_rotulo(palavras, rotulos):
 
 
 def _emitente(palavras):
-    """Bloco do emitente: canto superior esquerdo, à esquerda da palavra 'DANFE'.
-    O nome é a linha de maior fonte (em negrito no DANFE); o CNPJ, o primeiro do bloco."""
     danfe = next((p for p in palavras if compacto(p["text"]) == "DANFE"), None)
     natureza = next((p for p in palavras if compacto(p["text"]) == "NATUREZA"), None)
     if danfe is None:
@@ -105,8 +82,6 @@ def _data(valor):
         return None
 
 
-# ---------------------------------------------------------------- tabela de produtos
-
 def _tipo_coluna(titulo: str) -> str | None:
     t = compacto(titulo)
     if "ICMS" in t or "IPI" in t or t.startswith("BC") or t.startswith("ALIQ"):
@@ -129,10 +104,6 @@ def _tipo_coluna(titulo: str) -> str | None:
 
 
 def _cabecalho_tabela(linha, verticais):
-    """Se a linha for o título da tabela de produtos, devolve as colunas [(tipo, x_inicio, x_fim)].
-
-    Fronteiras: as linhas verticais da tabela quando o PDF as desenha (o DANFE desenha); sem elas,
-    logo antes do próximo título, já que texto fica alinhado à esquerda da coluna."""
     celulas = _celulas(linha)
     tipos = [_tipo_coluna(c["text"]) for c in celulas]
     if not {"descricao", "quantidade"} <= set(tipos) or not {"valor", "valorUnitario"} & set(tipos):
@@ -154,7 +125,6 @@ def _cabecalho_tabela(linha, verticais):
 
 
 def _distribuir(linha, colunas):
-    """Cada palavra vai para a coluna que contém o seu centro."""
     valores = {}
     for p in linha:
         centro = (p["x0"] + p["x1"]) / 2
@@ -175,7 +145,7 @@ def _itens(paginas):
                 continue
             if any(texto.startswith(fim) for fim in FIM_DA_TABELA):
                 break
-            if _cabecalho_tabela(linha, verticais):  # título repetido (ex.: continuação na mesma página)
+            if _cabecalho_tabela(linha, verticais):
                 continue
             valores = _distribuir(linha, colunas)
             quantidade = numero_br(valores.get("quantidade"))
@@ -191,21 +161,15 @@ def _itens(paginas):
                     "valor": numero_br(valores.get("valor")),
                 })
             elif itens and valores.get("descricao"):
-                # Descrição que quebrou em mais de uma linha
                 itens[-1]["descricao"] = f"{itens[-1]['descricao']} {valores['descricao']}".strip()
     return [i for i in itens if i["descricao"] and i["quantidade"] is not None]
 
 
-# ---------------------------------------------------------------- leitura
-
 def _verticais(pagina):
-    """Bordas verticais (linhas e lados de retângulos) que separam colunas."""
     return [e for e in pagina.edges if e.get("orientation") == "v"]
 
 
 def _chave_por_posicao(palavras):
-    """Dígitos logo abaixo do rótulo 'CHAVE DE ACESSO'. No texto corrido, as duas linhas da chave
-    costumam vir misturadas com textos da mesma altura em outras caixas."""
     for linha in _linhas(palavras):
         for celula in _celulas(linha):
             if compacto(celula["text"]) != "CHAVEDEACESSO":
@@ -234,7 +198,6 @@ def palavras_do_pdf(conteudo: bytes):
 
 
 def ler(paginas, texto) -> dict:
-    """Lê os campos e os itens; levanta NotaFiscalErro se não encontrar a tabela de produtos."""
     nota = nota_vazia()
     nota["origem"] = "danfe"
     primeira = paginas[0][0]
@@ -256,7 +219,6 @@ def ler(paginas, texto) -> dict:
     if chave:
         nota["chaveAcesso"] = chave.numero
         if chave.valida:
-            # Impresso vence; a chave preenche o que faltou
             nota["numero"] = nota["numero"] or chave.numero_nota
             nota["serie"] = nota["serie"] or chave.serie
             nota["cnpjFornecedor"] = nota["cnpjFornecedor"] or chave.cnpj

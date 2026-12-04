@@ -1,10 +1,3 @@
-"""
-Previsão de chuva das próximas horas na cidade da propriedade (Open-Meteo, sem chave).
-
-Entrada da árvore de decisão da irrigação (RF10): com chuva suficiente prevista, a válvula
-fica fechada e a água da chuva repõe o solo. Se a cidade não estiver configurada ou o serviço
-não responder, a previsão vale 0 mm: a irrigação segue só pelos sensores, nunca trava.
-"""
 import json
 import logging
 import urllib.error
@@ -20,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 URL_PREVISAO = 'https://api.open-meteo.com/v1/forecast'
 HORAS_PADRAO = 6
-CACHE_SEGUNDOS = 60 * 60  # a Open-Meteo atualiza o modelo de hora em hora
+CACHE_SEGUNDOS = 60 * 60
 
 
 @dataclass
@@ -56,7 +49,6 @@ def _consultar(latitude, longitude, fuso, horas):
 
 
 def previsao_chuva(horas=HORAS_PADRAO, localizacao=None):
-    """Chuva somada nas próximas `horas` na cidade configurada. Resultado em cache por uma hora."""
     localizacao = localizacao or LocalizacaoPropriedade.atual()
     if localizacao is None:
         return PrevisaoChuva(0.0, None, horas, False, None,
@@ -74,7 +66,6 @@ def previsao_chuva(horas=HORAS_PADRAO, localizacao=None):
         )
     except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as erro:
         logger.warning('Previsão de chuva da Open-Meteo indisponível: %s', erro)
-        # Sem cache da falha: a próxima decisão tenta de novo
         return PrevisaoChuva(0.0, None, horas, False, cidade,
                              'Serviço de previsão não respondeu; previsão de chuva considerada 0 mm.')
 

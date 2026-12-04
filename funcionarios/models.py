@@ -7,13 +7,7 @@ class Funcionario(models.Model):
     cpf = models.CharField(max_length=14, unique=True)
     telefone = models.CharField(max_length=20, blank=True)
 
-    # CARGOS_CHOICES = [
-    #    ('gerente', 'Gerente'),
-    #    ('operador', 'Operador'),
-    #    ('tecnico', 'Técnico'),
-    #]
 
-    #cargo = models.CharField(max_length=50, choices=CARGOS_CHOICES)
     usuario = models.OneToOneField(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='funcionario')
 
     class Meta:
@@ -21,7 +15,6 @@ class Funcionario(models.Model):
 
     @classmethod
     def do_usuario(cls, usuario):
-        """Funcionário ligado ao login; sem vínculo, cai no primeiro cadastrado para não perder o registro."""
         return cls.objects.filter(usuario=usuario).first() or cls.objects.first()
 
     def __str__(self):

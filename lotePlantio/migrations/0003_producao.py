@@ -14,8 +14,6 @@ def _sigla(nome):
 
 
 def converter(apps, schema_editor):
-    """Lote de estoque de mudas vira insumo "Muda de <cultura>"; lote de plantio ganha área (pela quantidade
-    de plantas e o espaçamento da ficha), código, data prevista e produção esperada."""
     Lote = apps.get_model('lotePlantio', 'LotePlantio')
     Estoque = apps.get_model('estoque', 'Estoque')
     Colheita = apps.get_model('colheita', 'Colheita')
@@ -62,9 +60,6 @@ def converter(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    """Campos novos e conversão dos dados. Os lotes de estoque de mudas convertidos em insumo não voltam ao
-    desfazer. A estrutura final fica na 0004 (o Postgres não altera a tabela na transação que apagou linhas)."""
-
     dependencies = [
         ('lotePlantio', '0002_rotulo_em_cultivo'),
         ('cultura', '0004_ficha_tecnica'),

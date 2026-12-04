@@ -25,8 +25,6 @@ API_KEY_PREFIX = 'Api-Key '
 
 OBSERVADORES_DA_LEITURA = (gerar_alertas, ao_receber_leitura)
 
-# Permissão por API Key para evitar expiração de JWT nos microcontroladores.
-# A chave vem da variável de ambiente IOT_API_KEY; sem ela configurada, a ingestão fica bloqueada.
 class HasAPIKey(BasePermission):
     def has_permission(self, request, view):
         chave_esperada = settings.IOT_API_KEY
@@ -47,7 +45,6 @@ class RegistroClimaViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def ultimas(self, request):
-        """Leitura mais recente de cada mesa, para o dashboard em tempo real."""
         mais_recente_da_mesa = RegistroClima.objects.filter(
             mesa_id=OuterRef('mesa_id')
         ).order_by('-data_registro', '-id').values('id')[:1]
@@ -75,12 +72,9 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
             return Response({"status": "Telemetria de irrigação atualizada com sucesso!"}, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-    # --- Irrigação inteligente (RF10). detail=False: sem isso o router trataria "status" como id ---
 
     @action(detail=False, methods=['get'])
     def status(self, request):
-        """Modo, previsão de chuva e o painel de cada válvula (estado, consumo de hoje, umidade do solo, cultura
-        plantada e a última decisão da IA). Mesas sem válvula (NFT) vêm à parte."""
         modo = ModoIrrigacao.atual()
         agora = timezone.now()
         com_valvula, sem_valvula = controle.mesas_com_valvula()
@@ -110,7 +104,6 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def acionar(self, request):
-        """POST {mesa, abrir: true|false, motivo?}: abre ou fecha a válvula pelo site (só no modo manual)."""
         entrada = AcionarValvulaSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
         d = entrada.validated_data
@@ -119,7 +112,6 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def acionamentos(self, request):
-        """Histórico de comandos das válvulas (?mesa=&origem=IA|MANUAL|DISPOSITIVO&limite=), mais recentes primeiro."""
         registros = RegistroIrrigacao.objects.select_related('mesa_id').order_by('-data_registro', '-id')
         mesa = request.query_params.get('mesa')
         if mesa:
@@ -143,10 +135,6 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='decisoes-ia')
     def decisoes_ia(self, request):
-        """
-        Decisões mais recentes da IA. Filtros: ?mesa=<id>, ?limite=<n> (padrão 50, máximo 200) e
-        ?so_mudancas=1 (só abrir e fechar, sem os "manter" de cada leitura).
-        """
         decisoes = DecisaoIrrigacao.objects.select_related('mesa_id')
         if request.query_params.get('so_mudancas') in ('1', 'true'):
             decisoes = decisoes.filter(acao__in=[DecisaoIrrigacao.Acao.ABRIR, DecisaoIrrigacao.Acao.FECHAR])
@@ -164,7 +152,6 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def modo(self, request):
-        """Troca entre MANUAL (IA só sugere) e AUTOMATICO_IA (IA aciona as válvulas). Gerentes e admins."""
         if not pode_configurar(request.user):
             return Response({'error': 'Só gerentes e administradores alteram o modo de irrigação.'},
                             status=status.HTTP_403_FORBIDDEN)
@@ -178,7 +165,6 @@ class RegistroIrrigacaoViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'])
     def avaliar(self, request):
-        """Roda a árvore agora para todas as mesas. No automático, abre e fecha as válvulas. Gerentes e admins."""
         if not pode_configurar(request.user):
             return Response({'error': 'Só gerentes e administradores disparam a avaliação da irrigação.'},
                             status=status.HTTP_403_FORBIDDEN)

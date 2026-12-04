@@ -4,7 +4,6 @@ import django.core.validators
 import django.db.models.deletion
 from django.db import migrations, models
 
-# A umidade ideal virou faixa. Os alertas aceitavam ±15 pontos em torno da ideal; a faixa nova mantém isso.
 TOLERANCIA_UMIDADE = Decimal('15')
 POSITIVO = django.core.validators.MinValueValidator(Decimal('0.01'))
 PORCENTAGEM = [django.core.validators.MinValueValidator(0), django.core.validators.MaxValueValidator(100)]
@@ -24,7 +23,6 @@ def faixa_para_ideal(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('cultura', '0003_categoria'),
         ('insumo', '0004_misturas'),
@@ -43,12 +41,10 @@ class Migration(migrations.Migration):
         migrations.AddField(model_name='cultura', name='umidade_maxima',
                             field=models.DecimalField(decimal_places=2, default=0, max_digits=5, validators=PORCENTAGEM),
                             preserve_default=False),
-        # Nulo só durante a troca: ao desfazer, a coluna volta vazia e é preenchida pela faixa
         migrations.AlterField(model_name='cultura', name='umidade_ideal',
                               field=models.DecimalField(decimal_places=2, max_digits=5, null=True)),
         migrations.RunPython(ideal_para_faixa, faixa_para_ideal),
         migrations.RemoveField(model_name='cultura', name='umidade_ideal'),
-        # Culturas já cadastradas recebem valores médios; o cadastro mostra e deixa corrigir
         migrations.AddField(model_name='cultura', name='espacamento_entre_plantas_cm',
                             field=models.DecimalField(decimal_places=2, default=Decimal('25'), max_digits=6,
                                                       validators=[POSITIVO]),

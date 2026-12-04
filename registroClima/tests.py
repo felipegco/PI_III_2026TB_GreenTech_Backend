@@ -33,8 +33,6 @@ def leitura_valida(mesa, **extra):
 
 @override_settings(IOT_API_KEY='chave-teste')
 class IngestaoIotTests(APITestCase):
-    """A ingestão dos sensores usa a chave de API do ambiente, não JWT."""
-
     def setUp(self):
         estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
         self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
@@ -49,7 +47,6 @@ class IngestaoIotTests(APITestCase):
         registro = RegistroClima.objects.get()
         self.assertEqual(float(registro.umidade_solo), 55)
         self.assertEqual(float(registro.luminosidade), 32000)
-        # Sensor físico não envia o campo, então a leitura não é marcada como simulada
         self.assertFalse(registro.simulado)
 
     def test_leitura_notifica_cada_observador_na_ordem(self):
@@ -92,7 +89,6 @@ class IngestaoIotTests(APITestCase):
 
 
 class ConsultaLeiturasTests(APITestCase):
-
     def setUp(self):
         user = get_user_model().objects.create_user(username='tester', password='x')
         self.client.force_authenticate(user)
@@ -122,7 +118,6 @@ class ConsultaLeiturasTests(APITestCase):
 
 
 class SimuladorLeiturasTests(APITestCase):
-
     def setUp(self):
         estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
         self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
@@ -168,7 +163,6 @@ class SimuladorLeiturasTests(APITestCase):
 
 
 class SimuladorIrrigacaoTests(APITestCase):
-
     def setUp(self):
         estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
         self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
@@ -182,7 +176,6 @@ class SimuladorIrrigacaoTests(APITestCase):
     def test_decide_com_histerese(self):
         self.assertEqual(decidir(30, 'inativa')[0], 'ativa')
         self.assertEqual(decidir(80, 'ativa')[0], 'inativa')
-        # Entre os limites o estado anterior é mantido
         self.assertEqual(decidir(50, 'ativa')[0], 'ativa')
         self.assertEqual(decidir(50, 'inativa')[0], 'inativa')
         self.assertEqual(decidir(None, 'ativa')[0], 'inativa')
@@ -231,7 +224,6 @@ class SimuladorIrrigacaoTests(APITestCase):
         call_command('simular_irrigacao', '--dry-run', '--seed', '3', stdout=saida)
         self.assertIn('"status_atual": "inativa"', saida.getvalue())
         self.assertIn('[IA] sugere Abrir válvula', saida.getvalue())
-        # Dry run desfaz a decisão gravada
         self.assertFalse(DecisaoIrrigacao.objects.exists())
 
     def test_ia_ignora_mesa_sem_sensor_de_solo(self):
@@ -253,7 +245,6 @@ class SimuladorIrrigacaoTests(APITestCase):
 
 
 class PopularDemoTests(APITestCase):
-
     def test_popula_dados_coerentes_e_marcados_como_simulados(self):
         from alerta.models import Alerta
         from insumo.models import Insumo
@@ -262,7 +253,6 @@ class PopularDemoTests(APITestCase):
         self.assertEqual(Mesa.objects.count(), 9)
         self.assertFalse(RegistroClima.objects.filter(simulado=False).exists())
         self.assertFalse(RegistroIrrigacao.objects.filter(simulado=False).exists())
-        # Os eventos planejados para o fim do período continuam ativos; os demais já foram resolvidos
         ativos = Alerta.objects.filter(status='ativo')
         self.assertLessEqual({('A2', 'temperatura'), ('C1', 'umidade'), ('B2', 'umidade_solo')},
                              {(a.mesa_id.identificacao, a.parametro) for a in ativos})
@@ -271,14 +261,12 @@ class PopularDemoTests(APITestCase):
         self.assertFalse(Alerta.objects.filter(status='resolvido', resolvido_por__isnull=True).exists())
         self.assertEqual(RegistroIrrigacao.objects.filter(valvula_id='VLV-B2').first().status_atual, 'ativa')
 
-        # Irrigação comandada pela árvore de decisão, no modo automático
         from registroClima.models import DecisaoIrrigacao, ModoIrrigacao
         self.assertEqual(ModoIrrigacao.atual().modo, 'AUTOMATICO_IA')
         ultima_b2 = DecisaoIrrigacao.objects.filter(valvula_id='VLV-B2').first()
         self.assertEqual((ultima_b2.acao, ultima_b2.executada), ('abrir', True))
         executadas = DecisaoIrrigacao.objects.filter(executada=True)
         self.assertTrue(executadas.exists())
-        # Toda válvula aberta pela IA ou continua irrigando agora ou foi fechada pela IA depois
         for abertura in executadas.filter(acao='abrir'):
             fechou = executadas.filter(valvula_id=abertura.valvula_id, acao='fechar',
                                        data_decisao__gt=abertura.data_decisao).exists()
@@ -286,7 +274,6 @@ class PopularDemoTests(APITestCase):
             self.assertTrue(fechou or ultima.status_atual == 'ativa', abertura.valvula_id)
         self.assertFalse(executadas.filter(registro_irrigacao__isnull=True).exists())
         self.assertFalse(DecisaoIrrigacao.objects.filter(simulado=False).exists())
-        # A frente de chuva prevista aparece na explicação de alguma decisão
         self.assertTrue(DecisaoIrrigacao.objects.filter(chuva_prevista_mm__gt=5).exists())
         self.assertFalse(Insumo.objects.filter(quantidade_atual__lt=0).exists())
 

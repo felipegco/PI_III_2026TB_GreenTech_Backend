@@ -66,7 +66,6 @@ class FuncionariosViewSet(viewsets.ModelViewSet):
 
 
 class LogoutView(APIView):
-
     def post(self, request):
         try:
             refresh_token = request.data["refresh"]
@@ -86,7 +85,6 @@ class LogoutView(APIView):
 
 
 class AuditoriaGeralView(APIView):
-    """Obsoleta: use GET /api/auditoria/ (filtros e CSV). Mantida no formato antigo para a tela de Histórico."""
     permission_classes = [SomenteGestor]
 
     ACOES = {'criou': 'ADICIONOU', 'alterou': 'MODIFICOU', 'excluiu': 'DELETOU'}

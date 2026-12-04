@@ -12,24 +12,18 @@ from registroClima.ia.servico import PREFIXO_IA, decidir_mesa, muda_a_valvula
 from registroClima.models import ModoIrrigacao, RegistroClima, RegistroIrrigacao
 from registroClima.simulacao import PREFIXO_SIMULADO, enviar_para_api
 
-# Histerese: abre abaixo do mínimo, fecha acima do máximo e mantém o estado entre os dois,
-# para a válvula não ficar abrindo e fechando a cada leitura
 SOLO_ABRE_ABAIXO_DE = 40.0
 SOLO_FECHA_ACIMA_DE = 65.0
 
-# ia: árvore de decisão (RF10), respeitando o modo manual/automático do sistema
-# regra: histerese fixa 40 %/65 %, a lógica anterior à IA
 MODOS = ['ia', 'regra', 'abrir', 'fechar']
 
 
 def valvula_da_mesa(mesa):
-    """Reaproveita a válvula já registrada para a mesa; senão usa VLV-<id da mesa>."""
     ultimo = RegistroIrrigacao.objects.filter(mesa_id=mesa).order_by('-data_registro', '-id').first()
     return ultimo.valvula_id if ultimo else f'VLV-{mesa.id:02d}'
 
 
 def estado_atual(mesa):
-    """Último estado conhecido da válvula ('ativa'/'inativa') e a última umidade do solo lida."""
     ultimo = RegistroIrrigacao.objects.filter(mesa_id=mesa).order_by('-data_registro', '-id').first()
     leitura = (
         RegistroClima.objects.filter(mesa_id=mesa, umidade_solo__isnull=False)
@@ -42,7 +36,6 @@ def estado_atual(mesa):
 
 
 def decidir(umidade_solo, status_anterior, modo='regra'):
-    """Devolve (novo_status, motivo) a partir da umidade do solo e do estado anterior."""
     if modo == 'abrir':
         return 'ativa', 'abertura forçada no simulador'
     if modo == 'fechar':
@@ -57,10 +50,6 @@ def decidir(umidade_solo, status_anterior, modo='regra'):
 
 
 def decidir_pela_ia(mesa, status_anterior, previsao):
-    """
-    Grava a decisão da árvore e devolve (novo_status, motivo, decisao). No modo automático a válvula
-    segue a IA; no manual a IA só sugere e a válvula fica como está.
-    """
     decisao = decidir_mesa(mesa, executar=False, previsao=previsao)
     if decisao is None:
         return status_anterior, 'sem leitura de umidade do solo, válvula mantida', None
@@ -71,7 +60,6 @@ def decidir_pela_ia(mesa, status_anterior, previsao):
 
 
 def gerar_registro(mesa_id, valvula_id, status, motivo, duracao_min, rng=random):
-    """Monta o payload no formato aceito por /api/irrigacao/atualizar_status/."""
     fluxo = round(rng.uniform(6, 10), 2) if status == 'ativa' else 0.0
     return {
         'mesa_id': mesa_id,
@@ -124,17 +112,14 @@ class Command(BaseCommand):
         try:
             while opts['ciclos'] == 0 or ciclo < opts['ciclos']:
                 ciclo += 1
-                # A previsão de chuva vale para todas as mesas: consulta uma vez por rodada
                 previsao = previsao_chuva() if opts['modo'] == 'ia' else None
                 for mesa in mesas:
-                    # No dry run as decisões da IA são desfeitas no fim: nada fica gravado
                     with transaction.atomic():
                         status_anterior, umidade_solo = estado_atual(mesa)
                         decisao = None
                         if opts['modo'] == 'ia':
                             status, motivo, decisao = decidir_pela_ia(mesa, status_anterior, previsao)
                             if decisao is None:
-                                # Mesa sem sensor de solo (ex.: hidroponia) não tem válvula para a IA comandar
                                 self.stdout.write(f'{mesa.identificacao}: sem leitura de umidade do solo, ignorada.')
                                 continue
                         else:
@@ -153,7 +138,6 @@ class Command(BaseCommand):
             self.stdout.write('\nSimulação interrompida.')
 
     def _vincular(self, decisao, status_anterior, status):
-        """A válvula obedeceu a IA (modo automático, estado mudou): marca a decisão como executada."""
         if muda_a_valvula(decisao) and status != status_anterior:
             decisao.registro_irrigacao = (
                 RegistroIrrigacao.objects.filter(mesa_id=decisao.mesa_id).order_by('-data_registro', '-id').first()

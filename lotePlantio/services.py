@@ -1,6 +1,3 @@
-"""Regras da produção: estimativa pela ficha técnica, capacidade da mesa em m², plantio com baixa
-automática dos insumos, manejo periódico e rotina diária. Tudo que grava roda em uma transação e audita.
-"""
 import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
@@ -28,17 +25,17 @@ HORA_DO_MANEJO = time(7)
 @dataclass
 class Estimativa:
     plantas: int
-    expectativa: Decimal          # pela ficha técnica, na unidade de venda da cultura
+    expectativa: Decimal
     unidade: str
-    data_prevista: date           # pela ficha (plantio + ciclo); é quando o lote fica "pronto"
-    aproveitamento: Decimal       # fração do esperado que deve ser colhida (ver lotePlantio/previsao.py)
-    origem_aproveitamento: str    # 'modelo', 'historico' ou 'ficha'
+    data_prevista: date
+    aproveitamento: Decimal
+    origem_aproveitamento: str
     lotes_no_historico: int
     expectativa_ajustada: Decimal
-    expectativa_minima: Decimal   # faixa provável da colheita
+    expectativa_minima: Decimal
     expectativa_maxima: Decimal
-    data_colheita_estimada: date  # data prevista corrigida pelo histórico (atraso ou adiantamento)
-    janela_dias: int              # por quantos dias a colheita costuma se estender
+    data_colheita_estimada: date
+    janela_dias: int
 
     def como_dict(self):
         return asdict(self)
@@ -47,7 +44,7 @@ class Estimativa:
 def estimar(cultura: Cultura, area_m2: Decimal, data_plantio: date) -> Estimativa:
     plantas = ficha.plantas_estimadas(cultura, area_m2)
     if cultura.unidade_base == Cultura.UnidadeBase.UN:
-        expectativa = Decimal(plantas)  # vende por unidade: cada planta é uma unidade
+        expectativa = Decimal(plantas)
     else:
         produtividade = estoque.decimal(cultura.produtividade_media_kg_m2, 'produtividade')
         expectativa = (area_m2 * produtividade).quantize(TRES_CASAS)
@@ -80,7 +77,6 @@ def area_disponivel(mesa: Mesa, ignorar_lote=None) -> Decimal:
 
 
 def problemas_do_plantio(cultura: Cultura, mesa: Mesa, area_m2: Decimal) -> list[str]:
-    """Por que não dá para plantar (lista vazia = pode). A prévia mostra; a criação recusa."""
     problemas = []
     if mesa.estufa_id is None:
         problemas.append('Escolha uma mesa que fique em uma estufa.')
@@ -104,7 +100,6 @@ def necessidades_do_plantio(cultura: Cultura, area_m2: Decimal) -> list[tuple]:
 
 
 def previa(cultura: Cultura, mesa: Mesa, area_m2, data_plantio: date) -> dict:
-    """O que o plantio vai gerar e consumir, sem gravar nada."""
     area_m2 = estoque.decimal(area_m2, 'área')
     necessidades = necessidades_do_plantio(cultura, area_m2) if area_m2 > 0 else []
     faltando = estoque.faltantes(necessidades)
@@ -131,7 +126,6 @@ def _sigla(nome: str) -> str:
 
 
 def gerar_codigo(cultura: Cultura, data_plantio: date) -> str:
-    """Ex.: TOM-2026-0007 (sigla da cultura, ano do plantio e sequência)."""
     prefixo = f'{_sigla(cultura.nome_cultura)}-{data_plantio.year}-'
     ultimo = (LotePlantio.objects.filter(codigo__startswith=prefixo).order_by('-codigo')
               .values_list('codigo', flat=True).first())
@@ -142,10 +136,8 @@ def gerar_codigo(cultura: Cultura, data_plantio: date) -> str:
 @transaction.atomic
 def criar_lote(*, cultura: Cultura, mesa: Mesa, area_m2, data_plantio: date, usuario, observacoes='',
                momento=None) -> LotePlantio:
-    """Planta: valida a área livre, calcula a estimativa, baixa os insumos do plantio e audita.
-    Se faltar qualquer insumo, nada é gravado."""
     area_m2 = estoque.decimal(area_m2, 'área')
-    mesa = Mesa.objects.select_for_update().get(pk=mesa.pk)  # duas pessoas plantando na mesma mesa
+    mesa = Mesa.objects.select_for_update().get(pk=mesa.pk)
     problemas = problemas_do_plantio(cultura, mesa, area_m2)
     if problemas:
         raise RegraDeNegocio(' '.join(problemas))
@@ -177,15 +169,10 @@ def criar_lote(*, cultura: Cultura, mesa: Mesa, area_m2, data_plantio: date, usu
 
 
 def esperado_restante(lote: LotePlantio) -> Decimal:
-    """Produção esperada pela ficha menos as perdas já registradas no cultivo."""
     return max(lote.expectativa_producao - lote.perda_acumulada, Decimal(0))
 
 
 def converter_perda(lote: LotePlantio, quantidade: Decimal, unidade: str) -> Decimal:
-    """Perda em kg ou em plantas -> unidade da produção do lote.
-
-    Plantas sempre convertem (cada planta vale esperado / plantas estimadas). Quilos só fazem sentido
-    quando o lote é medido em kg; para cultura vendida por unidade, informe em plantas."""
     if unidade == PerdaProducao.Unidade.PLANTAS:
         por_planta = lote.expectativa_producao / max(lote.quantidade_plantas_estimada, 1)
         return (quantidade * por_planta).quantize(TRES_CASAS)
@@ -197,9 +184,6 @@ def converter_perda(lote: LotePlantio, quantidade: Decimal, unidade: str) -> Dec
 @transaction.atomic
 def registrar_perda(lote: LotePlantio, *, motivo: str, usuario, quantidade=None, unidade=None, total=False,
                     descricao='', data=None, confirmar_encerramento=False) -> PerdaProducao:
-    """Perda durante o cultivo. Parcial: abate da produção esperada e o lote segue em cultivo.
-    Total: o lote vira perdido e a ordem aberta é cancelada. Uma parcial que zera o esperado também encerra o
-    lote, mas só com `confirmar_encerramento` (o sistema não encerra um lote sem a pessoa saber)."""
     lote = LotePlantio.objects.select_for_update().get(pk=lote.pk)
     if lote.status not in STATUS_EM_CULTIVO:
         raise RegraDeNegocio(f'O lote {lote.codigo} já está encerrado ({lote.get_status_display()}).')
@@ -248,7 +232,6 @@ def registrar_perda(lote: LotePlantio, *, motivo: str, usuario, quantidade=None,
 
 
 def datas_de_manejo(lote: LotePlantio, item: CulturaInsumoPadrao, ate: date) -> list[date]:
-    """Dias de aplicação já vencidos: plantio + n × periodicidade, antes da colheita prevista."""
     datas, n = [], 1
     while True:
         dia = lote.data_plantio + timedelta(days=n * item.periodicidade_dias)
@@ -258,7 +241,6 @@ def datas_de_manejo(lote: LotePlantio, item: CulturaInsumoPadrao, ate: date) -> 
         n += 1
 
 
-# Manejo previsto sem resposta há mais que isso aparece como atrasado
 DIAS_TOLERANCIA_MANEJO = 2
 
 
@@ -267,8 +249,6 @@ def dose_sugerida(lote: LotePlantio, item: CulturaInsumoPadrao) -> Decimal:
 
 
 def manejos_pendentes(lotes, hoje: date | None = None) -> dict[int, list[dict]]:
-    """Agenda da ficha técnica que ainda não teve resposta (aplicado ou pulado), por lote.
-    O sistema só sugere: nada é baixado do estoque até o operador confirmar."""
     hoje = hoje or timezone.localdate()
     lotes = [lote for lote in lotes if lote.status in STATUS_EM_CULTIVO]
     respondidos = set(ManejoExecucao.objects.filter(lote__in=lotes, item_padrao__isnull=False)
@@ -296,7 +276,6 @@ def manejos_pendentes(lotes, hoje: date | None = None) -> dict[int, list[dict]]:
 
 
 def proximos_manejos(lote: LotePlantio, hoje: date | None = None, dias=14) -> list[dict]:
-    """O que a ficha prevê para os próximos dias (para o operador se programar)."""
     hoje = hoje or timezone.localdate()
     limite = hoje + timedelta(days=dias)
     proximos = []
@@ -310,7 +289,6 @@ def proximos_manejos(lote: LotePlantio, hoje: date | None = None, dias=14) -> li
 
 
 def previa_aplicacao(insumo, quantidade) -> dict:
-    """Quanto sai de cada produto (a mistura se abre nos componentes) e se há saldo. Não grava nada."""
     quantidade = estoque.decimal(quantidade, 'quantidade')
     if quantidade <= 0:
         raise RegraDeNegocio('Informe quanto foi aplicado.')
@@ -343,8 +321,6 @@ def _lote_em_cultivo(lote):
 @transaction.atomic
 def registrar_aplicacao(lote: LotePlantio, *, insumo, quantidade, usuario, item_padrao=None, data_prevista=None,
                         aplicado_em: date | None = None, observacao='') -> ManejoExecucao:
-    """O operador conta o que aplicou: confirma um manejo previsto (pode mudar a dose ou o produto) ou lança uma
-    aplicação avulsa. A baixa sai do produto aplicado; numa mistura, de cada componente."""
     hoje = timezone.localdate()
     lote = _lote_em_cultivo(lote)
     quantidade = estoque.decimal(quantidade, 'quantidade')
@@ -373,7 +349,6 @@ def registrar_aplicacao(lote: LotePlantio, *, insumo, quantidade, usuario, item_
 
 @transaction.atomic
 def pular_manejo(lote: LotePlantio, *, item_padrao, data_prevista, usuario, motivo) -> ManejoExecucao:
-    """Manejo previsto que não foi feito (chuva, planta já nutrida...): sai da lista, sem baixa, com o motivo."""
     if not (motivo or '').strip():
         raise RegraDeNegocio('Diga por que o manejo não foi feito.')
     lote = _lote_em_cultivo(lote)

@@ -23,12 +23,10 @@ class UnidadeVendaSerializer(serializers.ModelSerializer):
         model = UnidadeVenda
         fields = ['id', 'nome', 'quantidade_base', 'padrao', 'ativa']
         read_only_fields = ['ativa']
-        # A unicidade (cultura, nome) é conferida no service, que conhece a cultura
         validators = []
 
 
 class CulturaSerializer(serializers.ModelSerializer):
-    """Ficha técnica completa. `insumos_padrao` grava junto (enviar a lista substitui a anterior)."""
     categoria_nome = serializers.CharField(source='get_categoria_display', read_only=True)
     unidade_base_nome = serializers.CharField(source='get_unidade_base_display', read_only=True)
     plantas_por_m2 = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
@@ -45,7 +43,6 @@ class CulturaSerializer(serializers.ModelSerializer):
 
     def to_representation(self, cultura):
         dados = super().to_representation(cultura)
-        # Só os ativos: desativados continuam valendo no histórico (colheitas, estoque, manejos)
         dados['unidades_venda'] = [u for u in dados['unidades_venda'] if u['ativa']]
         dados['insumos_padrao'] = [i for i in dados['insumos_padrao'] if i['ativo']]
         return dados

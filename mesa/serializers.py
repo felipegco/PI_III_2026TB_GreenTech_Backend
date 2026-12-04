@@ -26,7 +26,6 @@ class MesaSerializer(serializers.ModelSerializer):
         return dados
 
     def validate_status_mesa(self, value):
-        # "ocupada" vem do lote em cultivo; à mão só dá para liberar ou colocar em manutenção
         if value not in (Mesa.Status.LIVRE, Mesa.Status.MANUTENCAO):
             raise serializers.ValidationError('Escolha "livre" ou "manutencao". A mesa fica ocupada ao receber um plantio.')
         if value == Mesa.Status.MANUTENCAO and self.instance and self.instance.lote_em_cultivo():
@@ -48,16 +47,12 @@ class MesaSerializer(serializers.ModelSerializer):
             instance.area_m2 if instance else Decimal('0'),
         )
 
-        # Mesa sem estufa vinculada não consome capacidade de nenhum setor.
         if estufa is None:
             return attrs
 
-        # Em edição, só revalida se a estufa ou a capacidade mudaram. Assim uma
-        # mesa antiga (já acima do limite) ainda pode ter observações/status editados.
         if instance and estufa == instance.estufa and capacidade == instance.area_m2:
             return attrs
 
-        # Trava a linha da estufa para duas requisições simultâneas não estourarem o limite.
         estufa = Estufa.objects.select_for_update().get(pk=estufa.pk)
 
         outras_mesas = Mesa.objects.filter(estufa=estufa)

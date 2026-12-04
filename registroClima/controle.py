@@ -1,6 +1,3 @@
-"""Controle das válvulas: painel de cada mesa (estado, consumo, umidade do solo, sugestão da IA) e o acionamento
-manual pelo site. No modo automático quem aciona é a IA; no manual, a equipe abre e fecha por aqui.
-Como ainda não há hardware, o comando é o próprio RegistroIrrigacao (o relé lê o último estado da válvula)."""
 from datetime import datetime, time
 
 from django.db import transaction
@@ -18,7 +15,6 @@ PREFIXO_MANUAL = '[MANUAL]'
 
 
 def origem(registro) -> str:
-    """Quem deu o último comando: a IA, alguém pelo site ou o próprio dispositivo."""
     observacoes = registro.observacoes or ''
     if PREFIXO_IA in observacoes:
         return 'IA'
@@ -32,7 +28,6 @@ def _minutos_desde(momento, agora):
 
 
 def consumo_hoje(mesa, agora=None) -> float:
-    """Litros de hoje: ciclos fechados hoje + o que a válvula aberta já gastou desde a meia-noite (ou desde que abriu)."""
     agora = agora or timezone.now()
     meia_noite = timezone.make_aware(datetime.combine(timezone.localdate(agora), time.min))
     fechados = RegistroIrrigacao.objects.filter(mesa_id=mesa, status_atual='inativa', data_registro__gte=meia_noite)
@@ -44,8 +39,6 @@ def consumo_hoje(mesa, agora=None) -> float:
 
 
 def tem_valvula(mesa) -> bool:
-    """Mesa com irrigação por válvula: já recebeu comando ou tem sensor de umidade do solo.
-    As mesas NFT (solução circulando nos perfis) não têm."""
     return mesa.registros_irrigacao.exists() or ultima_leitura_com_solo(mesa) is not None
 
 
@@ -60,7 +53,6 @@ def painel_da_mesa(mesa, agora=None) -> dict:
     faixa = faixa_solo_da_mesa(mesa)
     return {
         'valvula_id': valvula_id, 'mesa_id': mesa.id, 'mesa': mesa.identificacao,
-        # Faixa de umidade do solo que a IA usa (ficha da cultura plantada; sem cultivo, a padrão)
         'faixa_solo': {'minima': faixa.minima, 'maxima': faixa.maxima, 'cultura': faixa.cultura} if faixa
         else {'minima': SOLO_ABRE, 'maxima': SOLO_FECHA, 'cultura': None},
         'estufa_id': mesa.estufa_id, 'estufa': mesa.estufa.nome_setor, 'culturas': culturas,
@@ -86,7 +78,6 @@ def mesas_com_valvula():
 
 @transaction.atomic
 def acionar_manual(mesa: Mesa, *, abrir: bool, usuario, motivo='') -> RegistroIrrigacao:
-    """Abre ou fecha a válvula pelo site. Só no modo manual: no automático a IA desfaria o comando."""
     if ModoIrrigacao.atual().modo != ModoIrrigacao.Modo.MANUAL:
         raise RegraDeNegocio('No modo automático quem abre e fecha as válvulas é a IA. Volte ao modo manual '
                              'para acionar pelo site.', 409)
@@ -99,7 +90,6 @@ def acionar_manual(mesa: Mesa, *, abrir: bool, usuario, motivo='') -> RegistroIr
         raise RegraDeNegocio(f'A válvula {valvula_id} já está {"aberta" if aberta else "fechada"}.')
 
     agora = timezone.now()
-    # Ao fechar, o ciclo gasta o fluxo da abertura pelo tempo que ficou aberta
     consumo = round(_minutos_desde(ultimo.data_registro, agora) * float(ultimo.fluxo_l_min), 1) if aberta else 0
     quem = usuario.get_full_name() or usuario.get_username()
     acao = 'Abriu' if abrir else 'Fechou'

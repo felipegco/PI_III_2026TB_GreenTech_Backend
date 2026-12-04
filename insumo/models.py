@@ -9,14 +9,12 @@ class Insumo(models.Model):
         DEFENSIVO = 'DF', 'Defensivo agrícola'
         SUBSTRATO = 'SB', 'Substrato'
         MUDA = 'MU', 'Muda ou semente'
-        # Receita (ex.: solução nutritiva): não tem saldo próprio, usar a mistura baixa os componentes
         MISTURA = 'MI', 'Mistura (receita)'
         OUTRO = 'OU', 'Outro'
 
     nome = models.CharField(max_length=150)
     tipo = models.CharField(max_length=2, choices=TipoInsumo.choices, default=TipoInsumo.OUTRO)
     unidade = models.CharField(max_length=20)
-    # Saldo: só o EstoqueService (insumo/services.py) altera, sempre junto de uma MovimentacaoInsumo
     quantidade_atual = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     estoque_minimo = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     validade = models.DateField(blank=True, null=True)
@@ -34,7 +32,6 @@ class Insumo(models.Model):
 
 
 class InsumoComponente(models.Model):
-    """Uma linha da receita: cada unidade da mistura leva `quantidade_por_unidade` do componente."""
     mistura = models.ForeignKey(Insumo, on_delete=models.CASCADE, related_name='componentes')
     componente = models.ForeignKey(Insumo, on_delete=models.PROTECT, related_name='usado_em_misturas')
     quantidade_por_unidade = models.DecimalField(max_digits=12, decimal_places=4)
@@ -48,8 +45,6 @@ class InsumoComponente(models.Model):
 
 
 class MovimentacaoInsumo(models.Model):
-    """Histórico imutável do saldo: nada se edita ou apaga, um engano se corrige com estorno."""
-
     class Tipo(models.TextChoices):
         ENTRADA_NOTA = 'ENTRADA_NOTA', 'Entrada por nota fiscal'
         ENTRADA_MANUAL = 'ENTRADA_MANUAL', 'Entrada manual'
@@ -64,10 +59,8 @@ class MovimentacaoInsumo(models.Model):
     funcionario_id = models.ForeignKey(Funcionario, on_delete=models.SET_NULL, null=True, blank=True)
     data_movimentacao = models.DateTimeField(default=timezone.now, db_index=True)
     tipo_movimentacao = models.CharField(max_length=20, choices=Tipo.choices)
-    # Com sinal: entrada positiva, saída negativa; ajuste e estorno podem ser dos dois
     quantidade = models.DecimalField(max_digits=12, decimal_places=3)
     saldo_apos = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
-    # O que causou a movimentação (ex.: 'lote' 12, 'nota' 3)
     origem_tipo = models.CharField(max_length=30, blank=True, default='')
     origem_id = models.PositiveBigIntegerField(null=True, blank=True)
     estorno_de = models.OneToOneField('self', on_delete=models.RESTRICT, null=True, blank=True,
@@ -92,8 +85,6 @@ class MovimentacaoInsumo(models.Model):
 
 
 class PrevisaoEstoque(models.Model):
-    """Última previsão de fim de estoque de um insumo (RF09). Recalculada quando o insumo se movimenta."""
-
     class Modelo(models.TextChoices):
         PROPHET = 'prophet', 'Prophet'
         MEDIA_MOVEL = 'media_movel', 'Média móvel'

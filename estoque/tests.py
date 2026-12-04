@@ -99,7 +99,6 @@ class DanfeTests(SimpleTestCase):
                          [('0001', 'Produto de Teste A', 2.0, 150.0, 300.0), ('0002', 'Produto de Teste B', 5.0, 20.0, 100.0)])
 
     def test_nota_simples_nacional_com_codigo_alfanumerico(self):
-        """Era a nota que falhava: sem colunas de ICMS, coluna CSOSN, código MUDA-001 e descrição longa."""
         nota = self.ler_fixture('danfe_entrada_mudas.pdf')
         self.assertEqual(nota['fornecedor'], 'Viveiro Flora Exemplo LTDA ME')
         self.assertEqual((nota['numero'], nota['dataEmissao'], nota['valorTotal']), ('5678', '2026-09-22', 375.0))
@@ -108,7 +107,7 @@ class DanfeTests(SimpleTestCase):
         self.assertEqual(item['descricao'], 'Muda de Ficus lyrata (Figueira-lira) - vaso 15cm')
         self.assertEqual((item['ncm'], item['quantidade'], item['valor']), ('0602.90.90', 10.0, 350.0))
         self.assertEqual(nota['chaveAcesso'], '41260800000000000277550010000056781987654321')
-        self.assertIn('dígito verificador', nota['avisos'][0])  # nota de teste: chave inventada
+        self.assertIn('dígito verificador', nota['avisos'][0])
 
     def test_descricao_em_duas_linhas_e_numeros_alinhados_a_direita(self):
         titulos = [palavra('CODIGO', 20, 100), palavra('DESCRICAO', 70, 100), palavra('UNID', 250, 100),

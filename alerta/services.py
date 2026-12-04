@@ -3,27 +3,21 @@ from lotePlantio.models import STATUS_EM_CULTIVO, LotePlantio
 from .models import Alerta
 
 
-
 def montar_faixa(temp_min, temp_max, umid_min, umid_max):
-    """Limites de uma mesa. `umidade_ideal` é o meio da faixa, usado pelos simuladores."""
     return {'temp_min': float(temp_min), 'temp_max': float(temp_max), 'umid_min': float(umid_min),
             'umid_max': float(umid_max), 'umidade_ideal': (float(umid_min) + float(umid_max)) / 2}
 
 
-# Faixa usada quando a mesa não tem lote com cultura vinculada
 FAIXA_PADRAO = montar_faixa(16, 30, 55, 85)
 
-# Quanto além do limite a leitura vira crítica (mesmos limites da tela de alertas)
 TEMP_CRITICO_ALEM_DE = 4.0
 UMIDADE_CRITICO_ALEM_DE = 10.0
 
-# Alinhados ao simulador de irrigação, que abre a válvula abaixo de 40 %
 SOLO_MINIMO = 40.0
 SOLO_CRITICO_ABAIXO_DE = 25.0
 SOLO_MAXIMO = 90.0
 
 def faixa_da_mesa(mesa):
-    """Limites da cultura do lote mais recente em cultivo na mesa. Devolve (faixa, usou_padrao)."""
     lote = (
         LotePlantio.objects.filter(mesa_id=mesa, status__in=STATUS_EM_CULTIVO)
         .select_related('cultura_id')
@@ -42,7 +36,6 @@ def _formatar(numero):
 
 
 def avaliar_leitura(leitura, faixa):
-    """Lista as anomalias de uma leitura. Cada item tem os campos usados para criar o Alerta."""
     anomalias = []
 
     temperatura = float(leitura.temperatura)
@@ -96,14 +89,9 @@ def avaliar_leitura(leitura, faixa):
 
 
 def gerar_alertas(leitura):
-    """
-    Avalia a leitura e grava os alertas. Se já existe um alerta ativo do mesmo parâmetro
-    na mesma mesa, ele é atualizado com a leitura nova em vez de duplicado.
-    """
     faixa, usou_padrao = faixa_da_mesa(leitura.mesa_id)
     alertas = []
     anomalias = avaliar_leitura(leitura, faixa)
-    # Parâmetro que voltou à faixa: o alerta não se resolve sozinho, só avisa que normalizou (a equipe confirma)
     (Alerta.objects.filter(mesa_id=leitura.mesa_id, status=Alerta.Status.ATIVO, normalizado_em__isnull=True)
      .exclude(parametro__in=[a['parametro'] for a in anomalias]).update(normalizado_em=leitura.data_registro))
     for anomalia in anomalias:
@@ -116,7 +104,7 @@ def gerar_alertas(leitura):
             aberto.leitura = leitura
             aberto.limite_padrao = usou_padrao
             aberto.atualizado_em = leitura.data_registro
-            aberto.normalizado_em = None  # saiu da faixa de novo
+            aberto.normalizado_em = None
             aberto.save()
             alertas.append(aberto)
         else:

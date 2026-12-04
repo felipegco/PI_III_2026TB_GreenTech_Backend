@@ -1,14 +1,8 @@
-"""Chave de acesso da NF-e: 44 dígitos que identificam a nota em todo o país.
-
-Layout: UF(2) AAMM(4) CNPJ(14) modelo(2) série(3) número(9) forma de emissão(1) código(8) DV(1).
-O DV é módulo 11 com pesos 2 a 9 da direita para a esquerda.
-"""
 import re
 from dataclasses import dataclass
 
 from .comum import so_digitos
 
-# 11 grupos de 4 dígitos separados por espaço/quebra de linha, ou os 44 dígitos colados
 PADRAO = re.compile(r"(?<!\d)(\d{4}(?:\s+\d{4}){10}|\d{44})(?!\d)")
 
 
@@ -20,7 +14,7 @@ def digito_verificador(chave43: str) -> int:
 
 @dataclass
 class Chave:
-    numero: str  # os 44 dígitos
+    numero: str
 
     @property
     def valida(self) -> bool:
@@ -48,7 +42,6 @@ class Chave:
 
 
 def encontrar(texto: str) -> Chave | None:
-    """Primeira sequência de 44 dígitos do texto; prefere uma com DV válido se houver mais de uma."""
     candidatas = [Chave(so_digitos(m.group(1))) for m in PADRAO.finditer(texto or "")]
     validas = [c for c in candidatas if c.valida]
     return (validas or candidatas or [None])[0]

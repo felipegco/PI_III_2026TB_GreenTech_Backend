@@ -1,9 +1,3 @@
-"""
-Árvore de decisão da irrigação (RF10): treino, persistência com joblib e previsão explicada.
-
-A justificativa é o próprio caminho que a leitura percorreu na árvore, traduzido em
-condições legíveis ("umidade do solo abaixo de 39,8 %"), e a confiança vem do predict_proba.
-"""
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,9 +28,6 @@ NOMES = {
 
 @dataclass
 class FaixaSolo:
-    """Faixa de umidade do solo da cultura plantada (ficha técnica). A árvore foi treinada com a faixa padrão
-    (abre abaixo de 40 %, irriga até 65 %); a leitura é levada para essa escala pela posição dentro da faixa da
-    cultura, e os limites da justificativa voltam para a escala real. Assim o mesmo modelo serve a toda cultura."""
     minima: float
     maxima: float
     cultura: str = ''
@@ -65,7 +56,6 @@ class Decisao:
 
 
 def treinar(amostras=None, seed=None, profundidade=None, min_folha=None):
-    """Treina a árvore no dataset sintético. Devolve o pacote pronto para salvar (modelo + metadados)."""
     p = dict(PARAMETROS_PADRAO)
     p.update({k: v for k, v in
               {'amostras': amostras, 'seed': seed, 'profundidade': profundidade, 'min_folha': min_folha}.items()
@@ -75,8 +65,6 @@ def treinar(amostras=None, seed=None, profundidade=None, min_folha=None):
     X_treino, X_teste, y_treino, y_teste = train_test_split(
         X, y, test_size=0.25, random_state=p['seed'], stratify=y,
     )
-    # Profundidade limitada e folhas mínimas: árvore curta o bastante para a justificativa ser legível
-    # e folhas com amostras suficientes para a confiança não ser sempre 100 %
     modelo = DecisionTreeClassifier(
         max_depth=p['profundidade'], min_samples_leaf=p['min_folha'], random_state=p['seed'],
     )
@@ -110,10 +98,6 @@ _cache = {}
 
 
 def carregar_modelo(caminho=CAMINHO_MODELO):
-    """
-    Pacote do modelo versionado no repositório. Se o arquivo faltar ou tiver sido treinado em outra
-    versão do scikit-learn, treina de novo em memória (leva menos de um segundo e é determinístico).
-    """
     if 'pacote' in _cache:
         return _cache['pacote']
 
@@ -129,7 +113,7 @@ def carregar_modelo(caminho=CAMINHO_MODELO):
             pacote = None
     except FileNotFoundError:
         logger.warning('Arquivo %s não encontrado; treinando o modelo de irrigação em memória.', caminho)
-    except Exception:  # arquivo corrompido ou incompatível
+    except Exception:
         logger.exception('Falha ao carregar %s; treinando o modelo de irrigação em memória.', caminho)
 
     if pacote is None:
@@ -143,7 +127,6 @@ def _fmt(valor):
 
 
 def _classes_das_folhas(arvore, no, memo):
-    """Conjunto de classes que as folhas abaixo de `no` podem devolver."""
     if no not in memo:
         esquerda, direita = arvore.children_left[no], arvore.children_right[no]
         if esquerda == direita:
@@ -154,19 +137,15 @@ def _classes_das_folhas(arvore, no, memo):
 
 
 def _condicoes_do_caminho(modelo, x, faixa_solo=None, solo_real=None):
-    """
-    Junta as divisões do caminho por variável e devolve só os limites mais apertados de cada uma.
-    Divisões em que os dois lados levam à mesma decisão ficam de fora: não explicam nada.
-    """
     arvore = modelo.tree_
     nos = modelo.decision_path(x.reshape(1, -1)).indices
     memo = {}
-    limites = {}  # nome -> [mínimo, máximo]
+    limites = {}
     for no in nos:
         if arvore.children_left[no] == arvore.children_right[no]:
-            continue  # folha
+            continue
         if len(_classes_das_folhas(arvore, no, memo)) == 1:
-            break  # daqui para baixo todas as folhas dão a mesma decisão
+            break
         nome = FEATURES[arvore.feature[no]]
         corte = float(arvore.threshold[no])
         minimo, maximo = limites.setdefault(nome, [None, None])
@@ -176,7 +155,7 @@ def _condicoes_do_caminho(modelo, x, faixa_solo=None, solo_real=None):
             limites[nome][0] = corte if minimo is None else max(minimo, corte)
 
     condicoes = []
-    for nome in FEATURES:  # ordem fixa: solo primeiro, válvula por último
+    for nome in FEATURES:
         if nome not in limites:
             continue
         minimo, maximo = limites[nome]
@@ -186,7 +165,6 @@ def _condicoes_do_caminho(modelo, x, faixa_solo=None, solo_real=None):
             continue
         rotulo, unidade = NOMES[nome]
         if nome == 'umidade_solo' and faixa_solo is not None:
-            # Limites e leitura de volta na escala real da cultura
             minimo = faixa_solo.da_padrao(minimo) if minimo is not None else None
             maximo = faixa_solo.da_padrao(maximo) if maximo is not None else None
             lido = float(solo_real)
@@ -203,8 +181,6 @@ def _condicoes_do_caminho(modelo, x, faixa_solo=None, solo_real=None):
 
 def prever(umidade_solo, temperatura, umidade_ar, chuva_prevista_mm=0.0, valvula_aberta=False, pacote=None,
            faixa_solo=None):
-    """Decide se a mesa deve ser irrigada e explica o porquê pelo caminho percorrido na árvore.
-    `faixa_solo` (FaixaSolo) ajusta os limites de umidade do solo à cultura plantada."""
     pacote = pacote or carregar_modelo()
     modelo = pacote['modelo']
     solo = float(umidade_solo)

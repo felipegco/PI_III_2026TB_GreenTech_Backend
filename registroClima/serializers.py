@@ -13,7 +13,6 @@ class RegistroClimaSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
     def get_avaliacao(self, obj):
-        """Mesma regra dos alertas, com a faixa atual da mesa (uma consulta por mesa na listagem)."""
         faixas = self.context.setdefault('_faixas_por_mesa', {})
         if obj.mesa_id_id not in faixas:
             faixas[obj.mesa_id_id] = faixa_da_mesa(obj.mesa_id)
@@ -33,7 +32,6 @@ class RegistroIrrigacaoSerializer(serializers.ModelSerializer):
 
 
 class DecisaoIrrigacaoSerializer(serializers.ModelSerializer):
-    """Formato combinado com a IrrigacaoView: horario, valvula, acao, confianca (0 a 1) e justificativa."""
     horario = serializers.DateTimeField(source='data_decisao', read_only=True)
     valvula = serializers.CharField(source='valvula_id', read_only=True)
     mesa = serializers.ReadOnlyField(source='mesa_id.identificacao')

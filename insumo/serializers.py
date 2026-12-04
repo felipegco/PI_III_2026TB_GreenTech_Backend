@@ -16,8 +16,6 @@ class InsumoComponenteSerializer(serializers.ModelSerializer):
 
 
 class InsumoSerializer(serializers.ModelSerializer):
-    """O saldo é só leitura: muda pelas movimentações. `saldo_inicial` lança a primeira entrada no cadastro.
-    Mistura (tipo MI) traz a receita em `componentes` e é gravada inteira junto com o insumo."""
     quantidade_atual = serializers.DecimalField(max_digits=12, decimal_places=3, read_only=True)
     abaixo_do_minimo = serializers.SerializerMethodField()
     tipo_nome = serializers.CharField(source='get_tipo_display', read_only=True)
@@ -74,7 +72,6 @@ class InsumoSerializer(serializers.ModelSerializer):
         return insumo
 
 
-# Rótulos que o front antigo envia
 TIPOS_LEGADOS = {
     'entrada': MovimentacaoInsumo.Tipo.ENTRADA_MANUAL,
     'saída': MovimentacaoInsumo.Tipo.SAIDA_MANUAL,
@@ -82,7 +79,6 @@ TIPOS_LEGADOS = {
     'perda': MovimentacaoInsumo.Tipo.PERDA,
     'ajuste': MovimentacaoInsumo.Tipo.AJUSTE,
 }
-# Tipos que alguém lança à mão; os demais nascem de plantio, manejo, nota ou estorno
 TIPOS_MANUAIS = (MovimentacaoInsumo.Tipo.ENTRADA_MANUAL, MovimentacaoInsumo.Tipo.SAIDA_MANUAL,
                  MovimentacaoInsumo.Tipo.PERDA, MovimentacaoInsumo.Tipo.AJUSTE)
 
@@ -93,7 +89,6 @@ class TipoMovimentacaoField(serializers.ChoiceField):
 
 
 class MovimentacaoInsumoSerializer(serializers.ModelSerializer):
-    """Leitura do histórico e entrada do lançamento manual. Quantidade positiva; no ajuste, com sinal."""
     tipo_movimentacao = TipoMovimentacaoField(choices=[(t, t.label) for t in TIPOS_MANUAIS])
     tipo_nome = serializers.CharField(source='get_tipo_movimentacao_display', read_only=True)
     insumo_nome = serializers.CharField(source='insumo_id.nome', read_only=True)
@@ -113,7 +108,6 @@ class MovimentacaoInsumoSerializer(serializers.ModelSerializer):
         return hasattr(movimento, 'estornada_por')
 
 class PrevisaoEstoqueSerializer(serializers.ModelSerializer):
-    """Formato do PrevisaoEstoqueWidget: id e dados do insumo, dias restantes, percentual e data estimada."""
     id = serializers.IntegerField(source='insumo.id', read_only=True)
     nome = serializers.CharField(source='insumo.nome', read_only=True)
     categoria = serializers.CharField(source='insumo.get_tipo_display', read_only=True)

@@ -7,7 +7,6 @@ from registroClima.models import RegistroClima
 
 
 class Alerta(models.Model):
-
     class Parametro(models.TextChoices):
         TEMPERATURA = 'temperatura', 'Temperatura'
         UMIDADE = 'umidade', 'Umidade'
@@ -22,7 +21,6 @@ class Alerta(models.Model):
         RESOLVIDO = 'resolvido', 'Resolvido'
 
     mesa_id = models.ForeignKey(Mesa, on_delete=models.CASCADE, related_name='alertas')
-    # Leitura mais recente que manteve o alerta aberto
     leitura = models.ForeignKey(RegistroClima, on_delete=models.SET_NULL, null=True, related_name='alertas')
     parametro = models.CharField(max_length=20, choices=Parametro.choices)
     gravidade = models.CharField(max_length=10, choices=Gravidade.choices)
@@ -30,12 +28,10 @@ class Alerta(models.Model):
     faixa_esperada = models.CharField(max_length=50)
     mensagem = models.CharField(max_length=255)
     acao_sugerida = models.CharField(max_length=255)
-    # True quando a mesa não tem cultura vinculada e foi usada a faixa padrão
     limite_padrao = models.BooleanField(default=False)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ATIVO)
     data_hora = models.DateTimeField(default=timezone.now)
     atualizado_em = models.DateTimeField(default=timezone.now)
-    # A leitura voltou para a faixa: o alerta continua ativo até alguém resolver, mas a tela avisa
     normalizado_em = models.DateTimeField(blank=True, null=True)
     resolvido_em = models.DateTimeField(blank=True, null=True)
     resolvido_por = models.ForeignKey(

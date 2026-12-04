@@ -1,5 +1,3 @@
-"""ColheitaService: ordem de colheita com colheitas parciais, conversão para a embalagem de venda, entrada no
-estoque do produto e perda calculada no encerramento (esperado pela ficha menos a soma colhida)."""
 from decimal import ROUND_FLOOR, Decimal
 
 from django.db import transaction
@@ -20,7 +18,6 @@ TRES_CASAS = Decimal('0.001')
 
 @transaction.atomic
 def abrir_ordem(lote: LotePlantio, *, usuario, data_prevista=None) -> OrdemColheita:
-    """Abre a ordem do lote (ou devolve a que já está aberta: nunca duas pendentes)."""
     lote = LotePlantio.objects.select_for_update().get(pk=lote.pk)
     aberta = lote.ordens_colheita.filter(status=Status.PENDENTE).first()
     if aberta:
@@ -43,7 +40,6 @@ def por_embalagem(unidade_venda) -> Decimal:
 
 
 def converter(unidade_venda, *, quantidade_base=None, quantidade_unidades=None) -> tuple[Decimal, Decimal | None]:
-    """(quantidade na unidade base, quantidade de embalagens). Informe um dos dois; o outro é calculado."""
     if quantidade_unidades is not None:
         if unidade_venda is None:
             raise RegraDeNegocio('Escolha a embalagem para informar a colheita em unidades comerciais.')
@@ -78,7 +74,6 @@ def registrar_colheita(ordem: OrdemColheita, *, usuario, quantidade_colhida=None
         data_colheita=data, quantidade_colhida=base, unidade_venda=unidade_venda, quantidade_unidades=unidades,
         observacao=observacao or '',
     )
-    # Estoque do produto: embalagens inteiras na embalagem escolhida; o que sobra entra a granel
     cultura = lote.cultura_id
     a_granel = base
     if unidade_venda is not None:
@@ -104,7 +99,6 @@ def registrar_colheita(ordem: OrdemColheita, *, usuario, quantidade_colhida=None
 
 @transaction.atomic
 def encerrar_ordem(ordem: OrdemColheita, *, usuario, observacao='') -> OrdemColheita:
-    """Fecha a ordem: perda = esperado pela ficha − soma colhida (inclui as perdas do cultivo). Lote colhido."""
     ordem = OrdemColheita.objects.select_for_update().select_related('lote').get(pk=ordem.pk)
     if ordem.status != Status.PENDENTE:
         raise RegraDeNegocio(f'A ordem de colheita já está {ordem.get_status_display().lower()}.')

@@ -2,7 +2,6 @@ from django.db import migrations
 
 
 def completar_aplicacoes_antigas(apps, schema_editor):
-    """Manejos baixados pela rotina antiga: passam a registrar o insumo e a quantidade que saíram do estoque."""
     ManejoExecucao = apps.get_model('lotePlantio', 'ManejoExecucao')
     for manejo in ManejoExecucao.objects.filter(insumo__isnull=True, item_padrao__isnull=False).select_related(
             'item_padrao', 'lote'):

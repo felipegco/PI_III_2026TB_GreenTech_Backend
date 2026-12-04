@@ -1,6 +1,3 @@
-"""ProdutoEstoqueService: único caminho que altera o saldo do produto colhido (mesmo esquema dos insumos:
-trava a linha, grava o movimento com o saldo resultante, bloqueia saldo negativo e audita as saídas)."""
-
 from django.db import transaction
 
 from auditoria import services as auditoria
@@ -27,7 +24,6 @@ def produto_de(cultura, unidade_venda=None) -> ProdutoEstoque:
 
 
 def _movimentar(produto, tipo, delta, *, usuario, colheita=None, justificativa='', estorno_de=None):
-    # of=('self',): trava só a linha do produto (a embalagem é um join opcional)
     produto = ProdutoEstoque.objects.select_for_update(of=('self',)).select_related('cultura', 'unidade_venda').get(pk=produto.pk)
     novo = produto.saldo + delta
     if novo < 0:
@@ -58,7 +54,6 @@ def entrada_da_colheita(cultura, quantidade, *, colheita, usuario, unidade_venda
 
 @transaction.atomic
 def registrar_saida(produto, quantidade, *, tipo, usuario, justificativa=''):
-    """Venda ou perda pós-colheita (esta exige justificativa)."""
     if tipo not in SAIDAS:
         raise RegraDeNegocio(f'{tipo} não é uma saída de produto.')
     quantidade = decimal(quantidade)

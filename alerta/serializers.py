@@ -8,7 +8,6 @@ UNIDADE = {
 }
 
 
-# Campos em camelCase porque seguem o formato que a AlertasView do front-end já usa
 class AlertaSerializer(serializers.ModelSerializer):
     mesaId = serializers.IntegerField(source='mesa_id.id', read_only=True)
     mesaIdentificacao = serializers.CharField(source='mesa_id.identificacao', read_only=True)
@@ -37,5 +36,4 @@ class AlertaSerializer(serializers.ModelSerializer):
         return f'{float(obj.valor_lido):.1f} {UNIDADE[obj.parametro]}'
 
     def get_simulado(self, obj):
-        # Alerta gerado a partir de leitura do simulador, e não de sensor físico
         return bool(obj.leitura and obj.leitura.simulado)

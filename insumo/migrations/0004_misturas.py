@@ -3,7 +3,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [('insumo', '0003_movimentacao_imutavel')]
 
     operations = [

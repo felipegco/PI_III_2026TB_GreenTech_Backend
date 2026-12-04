@@ -2,7 +2,6 @@ from decimal import Decimal
 
 from django.db import migrations, models
 
-# A capacidade antiga era contada em plantas. Conversão assumida: 1 planta ocupa 25 cm × 25 cm = 0,0625 m².
 M2_POR_PLANTA = Decimal('0.0625')
 
 
@@ -19,7 +18,6 @@ def m2_para_plantas(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [('mesa', '0002_status_mesa_com_opcoes')]
 
     operations = [

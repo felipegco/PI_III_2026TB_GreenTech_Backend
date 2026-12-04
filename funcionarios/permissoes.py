@@ -1,4 +1,3 @@
-"""Quem pode o quê. Gestor = superusuário ou membro dos grupos 'gerente' ou 'admin'."""
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 GRUPOS_GESTORES = ('gerente', 'admin')

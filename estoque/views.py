@@ -23,14 +23,11 @@ from .rascunho import RascunhoNotaBuilder
 
 
 class EstoqueViewSet(viewsets.ReadOnlyModelViewSet):
-    """Obsoleto (somente leitura): histórico antigo de movimentações de lote. O lote deixou de ser
-    estoque; o produto colhido ganha estoque próprio na fase de colheita."""
     queryset = Estoque.objects.all().order_by('-data_movimentacao')
     serializer_class = EstoqueSerializer
 
 
 class ProdutoEstoqueViewSet(viewsets.ReadOnlyModelViewSet):
-    """Saldo do produto colhido por cultura e embalagem (?cultura=&com_saldo=1)."""
     serializer_class = ProdutoEstoqueSerializer
     queryset = ProdutoEstoque.objects.all()
 
@@ -46,8 +43,6 @@ class ProdutoEstoqueViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class MovimentoProdutoViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    """Histórico do produto colhido (?produto=&cultura=&tipo=&inicio=&fim=). POST registra venda ou perda
-    pós-colheita; POST {id}/estornar/ desfaz uma saída."""
     serializer_class = MovimentoProdutoSerializer
     queryset = MovimentoProduto.objects.all()
 
@@ -81,30 +76,6 @@ class MovimentoProdutoViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelVie
 
 
 class OcrNotaFiscalView(APIView):
-    """
-    POST /api/estoque/ocr-nota-fiscal/  (multipart, campo "documento")
-
-    Lê a NF-e e devolve os dados para o usuário revisar antes de lançar no estoque:
-
-        {
-            "origem": "xml" | "danfe" | "texto",   # qual leitura foi usada (ver estoque/nota_fiscal)
-            "chaveAcesso": "3526...", "numero": "1234", "serie": "1", "dataEmissao": "2026-09-15",
-            "fornecedor": "...", "cnpjFornecedor": "12345678000199", "valorTotal": 400.0,
-            "itens": [{"codigo", "descricao", "ncm", "unidade", "quantidade", "valorUnitario", "valor", "conferir"?}],
-            "avisos": ["..."]                      # o que o usuário deve conferir
-        }
-
-    Cada item vem com "insumoSugerido" ({id, nome, unidade, similaridade} ou null). Com sugestão, a descrição
-    passa a ser o nome do insumo cadastrado e a original fica em "descricaoNota". Item em embalagem com
-    conteúdo na descrição ("SC 25 KG") é convertido para kg ou L e guarda "quantidadeNota" e "unidadeNota".
-
-    - XML da NF-e: leitura exata.
-    - PDF do DANFE: leitura pela posição das palavras; se a tabela de produtos não for
-      reconhecida, cai para a leitura aproximada por regex.
-    - 409 se a nota já foi importada; 422 se o arquivo não puder ser lido.
-
-    A sugestão não grava nada: o usuário revisa e decide na tela antes de confirmar (RF11).
-    """
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, *args, **kwargs):
@@ -129,21 +100,6 @@ class OcrNotaFiscalView(APIView):
 
 
 class ConfirmarLoteNfView(APIView):
-    """
-    POST /api/estoque/confirmar-lote-nf/ — lança no estoque a nota revisada na tela.
-
-        {"numero": "142891", "serie": "1", "chaveAcesso": "...", "cnpjFornecedor": "...",
-         "fornecedor": "...", "dataEmissao": "2026-09-01", "origem": "xml", "valorTotal": 350.0,
-         "itens": [{"descricao": "Nitrato de Cálcio", "quantidade": 50, "unidade": "kg", "tipo": "insumo"},
-                   {"descricao": "Muda de alface", "quantidade": 200, "unidade": "un", "tipo": "muda"}]}
-
-    Todo item vira entrada de insumo (ENTRADA_NOTA) pelo EstoqueService: mudas e sementes são
-    insumos do tipo "Muda ou semente" e são consumidas no plantio. O insumo é encontrado pelo
-    nome ou criado. A nota fica registrada para bloquear importação repetida, e tudo roda numa
-    transação só: um item inválido desfaz a nota inteira.
-    """
-
-    # "cultura" é o rótulo antigo do front para muda/semente
     TIPOS_ITEM = {'insumo': None, 'muda': Insumo.TipoInsumo.MUDA, 'cultura': Insumo.TipoInsumo.MUDA}
 
     @transaction.atomic
@@ -158,7 +114,6 @@ class ConfirmarLoteNfView(APIView):
             return Response({"error": existente.mensagem_duplicada()}, status=status.HTTP_409_CONFLICT)
 
         try:
-            # A chave é única no banco: duas confirmações simultâneas da mesma nota não passam
             with transaction.atomic():
                 nota = self._registrar_nota(dados, identificacao, request.user)
         except IntegrityError:
@@ -181,7 +136,6 @@ class ConfirmarLoteNfView(APIView):
         )
 
     def _validar_itens(self, itens):
-        """Confere todos os itens antes de gravar qualquer coisa."""
         if not itens or not isinstance(itens, list):
             raise RegraDeNegocio("Nenhum item informado para confirmar a entrada em estoque.")
         validos = []
@@ -221,7 +175,7 @@ class ConfirmarLoteNfView(APIView):
 
     @staticmethod
     def _registrar_nota(dados, identificacao, usuario):
-        so_digitos = lambda valor: ''.join(c for c in str(valor or '') if c.isdigit())  # noqa: E731
+        so_digitos = lambda valor: ''.join(c for c in str(valor or '') if c.isdigit())
         chave = so_digitos(identificacao['chave'])
         origem = dados.get('origem')
         valor_total = dados.get('valorTotal')

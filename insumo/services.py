@@ -1,8 +1,3 @@
-"""EstoqueService: o único caminho que altera o saldo de um insumo.
-
-Cada chamada trava a linha do insumo (select_for_update), grava a movimentação com o saldo
-resultante e registra a auditoria, tudo na mesma transação. Saldo negativo é bloqueado.
-"""
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
@@ -17,7 +12,6 @@ Tipo = MovimentacaoInsumo.Tipo
 
 ENTRADAS = (Tipo.ENTRADA_NOTA, Tipo.ENTRADA_MANUAL)
 SAIDAS = (Tipo.SAIDA_PLANTIO, Tipo.SAIDA_MANUTENCAO, Tipo.SAIDA_MANUAL, Tipo.PERDA)
-# Saídas que o sistema faz sozinho (consumo de verdade, usado também pela previsão de estoque)
 CONSUMO = (Tipo.SAIDA_PLANTIO, Tipo.SAIDA_MANUTENCAO, Tipo.SAIDA_MANUAL, Tipo.PERDA)
 EXIGEM_JUSTIFICATIVA = (Tipo.SAIDA_MANUAL, Tipo.PERDA, Tipo.AJUSTE, Tipo.ESTORNO)
 
@@ -35,7 +29,6 @@ AUDITORIA_POR_TIPO = {
 
 @dataclass(frozen=True)
 class Origem:
-    """O que causou a movimentação, para chegar nela a partir do lote ou da nota."""
     tipo: str
     id: int
 
@@ -68,7 +61,6 @@ def _movimentar(insumo, tipo, delta, *, usuario, motivo='', observacoes=None, or
             f'Saldo insuficiente de {insumo.nome}: há {formatar(insumo.quantidade_atual, insumo.unidade)} '
             f'e a operação precisa de {formatar(-delta, insumo.unidade)}.'
         )
-    # update() direto: o saldo não passa pelo save() do cadastro nem pela auditoria de cadastro
     Insumo.objects.filter(pk=insumo.pk).update(quantidade_atual=novo_saldo)
     insumo.quantidade_atual = novo_saldo
 
@@ -116,7 +108,6 @@ def registrar_entrada(insumo, quantidade, *, usuario, tipo=Tipo.ENTRADA_MANUAL, 
 
 
 def expandir(insumo, quantidade) -> list[tuple[Insumo, Decimal]]:
-    """Insumo simples -> ele mesmo; mistura -> cada componente na proporção da receita."""
     quantidade = decimal(quantidade)
     if not insumo.eh_mistura:
         return [(insumo, quantidade)]
@@ -130,7 +121,6 @@ def expandir(insumo, quantidade) -> list[tuple[Insumo, Decimal]]:
 @transaction.atomic
 def registrar_saida(insumo, quantidade, *, usuario, tipo=Tipo.SAIDA_MANUAL, motivo='', observacoes=None,
                     origem=None, momento=None):
-    """Baixa do insumo. Numa mistura, baixa cada componente; devolve a lista de movimentações."""
     if tipo not in SAIDAS:
         raise RegraDeNegocio(f'{tipo} não é um tipo de saída.')
     quantidade = _positiva(quantidade)
@@ -151,7 +141,6 @@ def registrar_saida(insumo, quantidade, *, usuario, tipo=Tipo.SAIDA_MANUAL, moti
 
 @transaction.atomic
 def ajustar(insumo, diferenca, *, usuario, motivo, observacoes=None):
-    """Acerto de inventário: diferença com sinal entre o contado e o saldo do sistema."""
     diferenca = decimal(diferenca)
     if insumo.eh_mistura:
         raise RegraDeNegocio(f'"{insumo.nome}" é uma mistura e não tem saldo próprio para ajustar.')
@@ -162,7 +151,6 @@ def ajustar(insumo, diferenca, *, usuario, motivo, observacoes=None):
 
 @transaction.atomic
 def estornar(movimento, *, usuario, motivo):
-    """Desfaz uma movimentação com outra de sinal contrário; a original continua no histórico."""
     movimento = MovimentacaoInsumo.objects.select_for_update().get(pk=movimento.pk)
     if movimento.tipo_movimentacao == Tipo.ESTORNO:
         raise RegraDeNegocio('Um estorno não pode ser estornado; lance uma nova movimentação.')
@@ -173,8 +161,6 @@ def estornar(movimento, *, usuario, motivo):
 
 
 def faltantes(necessidades) -> list[dict]:
-    """[(insumo, quantidade)] -> o que não tem saldo, para avisar antes (prévia) ou recusar tudo de uma vez.
-    Misturas entram pelos componentes."""
     total = {}
     for insumo, quantidade in necessidades:
         for componente, parte in expandir(insumo, quantidade):

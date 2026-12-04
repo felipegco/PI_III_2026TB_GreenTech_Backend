@@ -9,7 +9,6 @@ from .serializers import AlertaSerializer
 FILTROS = {'status': 'status', 'gravidade': 'gravidade', 'parametro': 'parametro', 'mesa': 'mesa_id'}
 
 
-# Alertas são criados só pelo sistema, a partir das leituras; pela API dá para listar e resolver
 class AlertaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     queryset = Alerta.objects.select_related('mesa_id', 'leitura', 'resolvido_por')
     serializer_class = AlertaSerializer

@@ -22,8 +22,6 @@ class ColheitaSerializer(serializers.ModelSerializer):
 
 
 class RegistrarColheitaSerializer(serializers.Serializer):
-    """Informe a ordem (ou o lote: a ordem aberta é usada ou criada) e o colhido: o total na unidade da
-    cultura, ou a embalagem e quantas saíram. `encerrar` fecha a ordem nesta mesma colheita."""
     ordem = serializers.PrimaryKeyRelatedField(queryset=OrdemColheita.objects.all(), required=False)
     lote_id = serializers.PrimaryKeyRelatedField(queryset=LotePlantio.objects.all(), required=False)
     quantidade_colhida = serializers.DecimalField(max_digits=12, decimal_places=3, required=False)

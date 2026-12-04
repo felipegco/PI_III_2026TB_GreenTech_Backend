@@ -30,8 +30,6 @@ class Estoque(models.Model):
         return f"Movimentação Lote {self.lote.id} - {self.tipo_movimentacao}"
 
 class NotaFiscalImportada(models.Model):
-    """Nota já lançada no estoque pela importação; impede importar a mesma nota duas vezes."""
-
     class Origem(models.TextChoices):
         XML = 'xml', 'XML da NF-e'
         DANFE = 'danfe', 'PDF (DANFE)'
@@ -58,7 +56,6 @@ class NotaFiscalImportada(models.Model):
 
     @classmethod
     def ja_importada(cls, chave=None, cnpj=None, numero=None, serie=None):
-        """Pela chave de acesso; sem ela, pelo CNPJ do fornecedor + série + número."""
         chave = ''.join(c for c in str(chave or '') if c.isdigit())
         if len(chave) == 44:
             return cls.objects.filter(chave_acesso=chave).select_related('funcionario').first()
@@ -77,8 +74,6 @@ class NotaFiscalImportada(models.Model):
 
 
 class ProdutoEstoque(models.Model):
-    """Saldo do produto colhido de uma cultura numa embalagem (unidade_venda) ou a granel (sem embalagem,
-    na unidade base da cultura). Só o ProdutoEstoqueService (estoque/services.py) altera o saldo."""
     cultura = models.ForeignKey('cultura.Cultura', on_delete=models.PROTECT, related_name='produtos_estoque')
     unidade_venda = models.ForeignKey('cultura.UnidadeVenda', on_delete=models.PROTECT, null=True, blank=True)
     saldo = models.DecimalField(max_digits=12, decimal_places=3, default=0)
@@ -96,8 +91,6 @@ class ProdutoEstoque(models.Model):
 
 
 class MovimentoProduto(models.Model):
-    """Histórico imutável do produto colhido: entra na colheita, sai na venda ou na perda pós-colheita."""
-
     class Tipo(models.TextChoices):
         ENTRADA_COLHEITA = 'ENTRADA_COLHEITA', 'Entrada da colheita'
         SAIDA_VENDA = 'SAIDA_VENDA', 'Venda'
@@ -106,7 +99,7 @@ class MovimentoProduto(models.Model):
 
     produto = models.ForeignKey(ProdutoEstoque, on_delete=models.PROTECT, related_name='movimentos')
     tipo = models.CharField(max_length=20, choices=Tipo.choices)
-    quantidade = models.DecimalField(max_digits=12, decimal_places=3)  # com sinal
+    quantidade = models.DecimalField(max_digits=12, decimal_places=3)
     saldo_apos = models.DecimalField(max_digits=12, decimal_places=3)
     colheita = models.ForeignKey('colheita.Colheita', on_delete=models.PROTECT, null=True, blank=True,
                                  related_name='movimentos_produto')

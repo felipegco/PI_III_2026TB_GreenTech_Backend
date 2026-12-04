@@ -1,4 +1,3 @@
-"""Busca de cidades pela Geocoding API da Open-Meteo (gratuita, sem chave)."""
 import hashlib
 import json
 import logging
@@ -11,7 +10,7 @@ from django.core.cache import cache
 logger = logging.getLogger(__name__)
 
 URL_GEOCODING = 'https://geocoding-api.open-meteo.com/v1/search'
-CACHE_SEGUNDOS = 24 * 60 * 60  # cidades não mudam de lugar
+CACHE_SEGUNDOS = 24 * 60 * 60
 
 
 class GeocodingIndisponivel(Exception):
@@ -19,9 +18,7 @@ class GeocodingIndisponivel(Exception):
 
 
 def buscar_cidades(termo, limite=8, pais='BR'):
-    """Lista de cidades com nome, estado, país, coordenadas e fuso. Resultados ficam em cache por um dia."""
     termo = ' '.join(termo.split())
-    # Hash do termo: chave curta e sem acentos, aceita por qualquer backend de cache
     chave = 'geocoding:' + hashlib.sha1(f'{pais}:{limite}:{termo.lower()}'.encode()).hexdigest()
     em_cache = cache.get(chave)
     if em_cache is not None:

@@ -18,7 +18,6 @@ URL_ALERTAS = '/api/alertas/'
 
 
 class BaseAlertaTests(APITestCase):
-
     def setUp(self):
         estufa = Estufa.objects.create(nome_setor='Estufa A', tipo_cultivo='Hidroponia', area_m2=100)
         self.mesa = Mesa.objects.create(estufa=estufa, identificacao='M1', area_m2=10)
@@ -37,7 +36,6 @@ class BaseAlertaTests(APITestCase):
 
 
 class RegrasDeAlertaTests(BaseAlertaTests):
-
     def test_faixa_vem_da_cultura_ou_do_padrao(self):
         self.assertEqual(faixa_da_mesa(self.mesa), (
             montar_faixa(18.0, 26.0, 50.0, 80.0), False,
@@ -64,7 +62,6 @@ class RegrasDeAlertaTests(BaseAlertaTests):
         self.assertEqual(por_parametro['umidade']['gravidade'], 'critico')
         self.assertEqual(por_parametro['umidade_solo']['gravidade'], 'critico')
         self.assertEqual(por_parametro['umidade_solo']['acao_sugerida'], 'Acionar a irrigação da mesa.')
-        # 16 pontos acima do ideal: só atenção
         self.assertEqual(avaliar_leitura(self.leitura(umidade=81), faixa)[0]['gravidade'], 'atencao')
 
     def test_leitura_sem_umidade_do_solo_ignora_esse_parametro(self):
@@ -78,7 +75,6 @@ class RegrasDeAlertaTests(BaseAlertaTests):
         primeiro.refresh_from_db()
         self.assertEqual((primeiro.gravidade, float(primeiro.valor_lido)), ('critico', 32))
         self.assertEqual(primeiro.leitura, segunda)
-        # data_hora guarda quando o problema começou; atualizado_em, a última ocorrência
         self.assertLess(primeiro.data_hora, primeiro.atualizado_em)
 
     def test_depois_de_resolvido_a_anomalia_abre_alerta_novo(self):
@@ -97,7 +93,6 @@ class AlertaNormalizadoTests(BaseAlertaTests):
         gerar_alertas(normal)
         alerta.refresh_from_db()
         self.assertEqual((alerta.status, alerta.normalizado_em), (Alerta.Status.ATIVO, normal.data_registro))
-        # Saiu da faixa de novo: o aviso some e o alerta segue aberto
         gerar_alertas(self.leitura(temperatura=30))
         alerta.refresh_from_db()
         self.assertIsNone(alerta.normalizado_em)
@@ -105,7 +100,6 @@ class AlertaNormalizadoTests(BaseAlertaTests):
 
 @override_settings(IOT_API_KEY='chave-teste')
 class GeracaoNaIngestaoTests(BaseAlertaTests):
-
     def test_leitura_dos_sensores_gera_alerta(self):
         resp = self.client.post(URL_INGESTAO, {
             'mesa_id': self.mesa.pk, 'temperatura': 33, 'umidade': 65, 'luminosidade': 30000,
@@ -125,7 +119,6 @@ class GeracaoNaIngestaoTests(BaseAlertaTests):
 
 
 class ApiAlertasTests(BaseAlertaTests):
-
     def setUp(self):
         super().setUp()
         self.usuario = get_user_model().objects.create_user(username='gerente', password='x')
@@ -175,7 +168,6 @@ class ApiAlertasTests(BaseAlertaTests):
 
 
 class AvaliacaoDasLeiturasTests(BaseAlertaTests):
-
     def test_leitura_vem_avaliada_com_a_regra_dos_alertas(self):
         self.client.force_authenticate(get_user_model().objects.create_user(username='op', password='x'))
         self.leitura(temperatura=31, umidade_solo=30)

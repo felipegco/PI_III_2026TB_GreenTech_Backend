@@ -9,11 +9,9 @@ class RegistroClima(models.Model):
     data_registro = models.DateTimeField(default=timezone.now)
     temperatura = models.DecimalField(max_digits=5, decimal_places=2)
     umidade = models.DecimalField(max_digits=10, decimal_places=2)
-    # Em lux: estufas passam facilmente de 50.000 lux em dia de sol
     luminosidade = models.DecimalField(max_digits=8, decimal_places=2)
     ventilacao = models.IntegerField()
 
-    # Sensores adicionais (opcionais para não invalidar leituras antigas)
     umidade_solo = models.DecimalField(
         max_digits=5, decimal_places=2, blank=True, null=True,
         validators=[MinValueValidator(0), MaxValueValidator(100)],
@@ -26,12 +24,10 @@ class RegistroClima(models.Model):
         max_digits=4, decimal_places=2, blank=True, null=True,
         validators=[MinValueValidator(0), MaxValueValidator(14)],
     )
-    # True quando a leitura veio do simulador, e não de um sensor físico
     simulado = models.BooleanField(default=False)
     observacoes = models.TextField(blank=True, null=True)
 
     def __str__(self):
-        # Correção dos atributos para bater com a estrutura real do seu model
         return f"Mesa {self.mesa_id.id} - {self.data_registro.strftime('%d/%m/%Y %H:%M')}"
 
     class Meta:
@@ -46,12 +42,11 @@ class RegistroIrrigacao(models.Model):
     ]
 
     mesa_id = models.ForeignKey(Mesa, on_delete=models.CASCADE, related_name='registros_irrigacao')
-    valvula_id = models.CharField(max_length=50)  # Ex: VLV-01
+    valvula_id = models.CharField(max_length=50)
     data_registro = models.DateTimeField(default=timezone.now)
     status_atual = models.CharField(max_length=10, choices=STATUS_CHOICES, default='inativa')
     fluxo_l_min = models.DecimalField(max_digits=5, decimal_places=2, default=0.0)
     consumo_ciclo_l = models.DecimalField(max_digits=6, decimal_places=2, default=0.0)
-    # True quando o registro veio do simulador, e não de uma válvula física
     simulado = models.BooleanField(default=False)
     observacoes = models.TextField(blank=True, null=True)
 
@@ -63,8 +58,6 @@ class RegistroIrrigacao(models.Model):
         ordering = ['-data_registro']
 
 class ModoIrrigacao(models.Model):
-    """Registro único (id 1): no MANUAL a IA só sugere; no AUTOMATICO_IA a decisão aciona a válvula."""
-
     class Modo(models.TextChoices):
         MANUAL = 'MANUAL', 'Manual'
         AUTOMATICO_IA = 'AUTOMATICO_IA', 'Automático (IA)'
@@ -89,8 +82,6 @@ class ModoIrrigacao(models.Model):
 
 
 class DecisaoIrrigacao(models.Model):
-    """Decisão da árvore (RF10) para uma válvula, com as entradas usadas e a explicação."""
-
     class Acao(models.TextChoices):
         ABRIR = 'abrir', 'Abrir válvula'
         FECHAR = 'fechar', 'Fechar válvula'
@@ -105,7 +96,6 @@ class DecisaoIrrigacao(models.Model):
     confianca = models.DecimalField(max_digits=5, decimal_places=4)
     justificativa = models.TextField()
 
-    # Entradas da árvore no momento da decisão
     leitura = models.ForeignKey(RegistroClima, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     umidade_solo = models.DecimalField(max_digits=5, decimal_places=2)
     temperatura = models.DecimalField(max_digits=5, decimal_places=2)
@@ -115,7 +105,6 @@ class DecisaoIrrigacao(models.Model):
     valvula_estava_aberta = models.BooleanField(default=False)
 
     modo = models.CharField(max_length=20, choices=ModoIrrigacao.Modo.choices)
-    # True quando a decisão virou comando na válvula (RegistroIrrigacao); no manual é só sugestão
     executada = models.BooleanField(default=False)
     registro_irrigacao = models.ForeignKey(
         RegistroIrrigacao, null=True, blank=True, on_delete=models.SET_NULL, related_name='decisoes',

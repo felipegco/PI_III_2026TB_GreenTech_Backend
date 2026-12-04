@@ -5,9 +5,6 @@ from django.contrib.auth.admin import UserAdmin
 from django.utils.translation import gettext_lazy as _
 from .models import Funcionario
 
-# =========================================================
-# 1. CUSTOMIZAÇÃO DA TELA DE FUNCIONÁRIOS
-# =========================================================
 
 class FuncionarioAdminForm(forms.ModelForm):
     grupo_de_acesso = forms.ModelChoiceField(
@@ -56,10 +53,6 @@ class FuncionarioAdmin(admin.ModelAdmin):
 
     get_grupo.short_description = "Cargo (Grupo)"
 
-
-# =========================================================
-# 2. CUSTOMIZAÇÃO DA TELA DE USUÁRIOS (Segurança Extra)
-# =========================================================
 
 admin.site.unregister(User)
 

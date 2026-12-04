@@ -7,7 +7,6 @@ from .models import Estufa
 
 
 class EstufaSerializer(serializers.ModelSerializer):
-    # m² já ocupados pelas mesas e o que sobra para novas mesas
     area_alocada = serializers.SerializerMethodField()
     area_disponivel = serializers.SerializerMethodField()
 
@@ -29,7 +28,6 @@ class EstufaSerializer(serializers.ModelSerializer):
         if value is None or value <= 0:
             raise serializers.ValidationError('Informe a área da estufa em m² (maior que zero).')
 
-        # Não deixa reduzir a estufa abaixo do que as mesas já ocupam.
         if self.instance is not None:
             alocada = self._alocada(self.instance)
             if value < alocada:

@@ -6,9 +6,6 @@ from lotePlantio.models import LotePlantio
 
 
 class OrdemColheita(models.Model):
-    """Colheita de um lote, que pode acontecer em várias vezes (morango, tomate). Ao encerrar, a perda é
-    calculada (esperado menos a soma colhida) e fica registrada aqui junto com os números da ficha."""
-
     class Status(models.TextChoices):
         PENDENTE = 'PENDENTE', 'Pendente'
         REALIZADA = 'REALIZADA', 'Realizada'
@@ -19,7 +16,6 @@ class OrdemColheita(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDENTE, db_index=True)
     criada_em = models.DateTimeField(default=timezone.now)
     encerrada_em = models.DateTimeField(null=True, blank=True)
-    # Números do encerramento (na unidade da cultura)
     esperado = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     colhido = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     perda = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
@@ -39,8 +35,6 @@ class OrdemColheita(models.Model):
 
 
 class Colheita(models.Model):
-    """Um lançamento de colheita: o total colhido na unidade da cultura (sem contar planta por planta).
-    Se a pessoa escolher a embalagem, o sistema converte e guarda quantas unidades comerciais saíram."""
     ordem = models.ForeignKey(OrdemColheita, on_delete=models.PROTECT, related_name='colheitas', null=True)
     lote_id = models.ForeignKey(LotePlantio, on_delete=models.PROTECT)
     funcionario_id = models.ForeignKey(Funcionario, on_delete=models.SET_NULL, null=True, blank=True)
@@ -48,7 +42,6 @@ class Colheita(models.Model):
     quantidade_colhida = models.DecimalField(max_digits=12, decimal_places=3)
     unidade_venda = models.ForeignKey('cultura.UnidadeVenda', on_delete=models.PROTECT, null=True, blank=True)
     quantidade_unidades = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
-    # Obsoleto: a perda agora é da ordem (calculada no encerramento); mantido para o histórico antigo
     quantidade_perda = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     observacao = models.TextField(blank=True, default='')
 

@@ -4,8 +4,6 @@ from . import services
 
 
 class AuditoriaCadastroMixin:
-    """Para ModelViewSets de cadastro: criação, edição e exclusão viram log com o antes e o depois."""
-
     def _rotulo(self, objeto):
         return f'{objeto._meta.verbose_name} "{objeto}"'
 

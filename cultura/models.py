@@ -8,8 +8,6 @@ POSITIVO = MinValueValidator(Decimal('0.01'))
 
 
 class Cultura(models.Model):
-    """Ficha técnica (catálogo): o que a planta precisa e quanto rende. Não guarda nada do cultivo."""
-
     class Categoria(models.TextChoices):
         FOLHOSA = 'folhosa', 'Folhosa'
         FRUTIFERA = 'frutifera', 'Frutífera'
@@ -24,7 +22,6 @@ class Cultura(models.Model):
     nome_cultura = models.CharField(max_length=100, unique=True)
     categoria = models.CharField(max_length=20, choices=Categoria.choices, default=Categoria.OUTRA)
     descricao = models.TextField(blank=True, null=True)
-    # Ciclo: dias do plantio até a colheita
     tempo_medio_colheita = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     temperatura_minima = models.DecimalField(max_digits=5, decimal_places=2)
     temperatura_maxima = models.DecimalField(max_digits=5, decimal_places=2)
@@ -32,7 +29,6 @@ class Cultura(models.Model):
                                          validators=[MinValueValidator(0), MaxValueValidator(100)])
     umidade_maxima = models.DecimalField(max_digits=5, decimal_places=2,
                                          validators=[MinValueValidator(0), MaxValueValidator(100)])
-    # Umidade do solo (sensor de substrato): abaixo da mínima a mesa pede água; a irrigação vai até a máxima
     umidade_solo_minima = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('40'),
                                               validators=[MinValueValidator(0), MaxValueValidator(100)])
     umidade_solo_maxima = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('65'),
@@ -67,20 +63,16 @@ class Cultura(models.Model):
 
     @property
     def plantas_por_m2(self) -> Decimal:
-        """Plantas que cabem em 1 m² com o espaçamento da ficha (cm × cm -> m²)."""
         area_planta = self.espacamento_entre_plantas_cm * self.espacamento_entre_linhas_cm / Decimal(10000)
         return (Decimal(1) / area_planta).quantize(Decimal('0.01'))
 
 
 class CulturaInsumoPadrao(models.Model):
-    """Quanto de cada insumo a cultura gasta por m²: no plantio (uma vez) ou no manejo (a cada N dias)."""
-
     class Fase(models.TextChoices):
         PLANTIO = 'PLANTIO', 'Plantio'
         MANUTENCAO = 'MANUTENCAO', 'Manejo periódico'
 
     cultura = models.ForeignKey(Cultura, on_delete=models.CASCADE, related_name='insumos_padrao')
-    # Por string: insumo não importa cultura, e cultura não importa o app insumo no carregamento
     insumo = models.ForeignKey('insumo.Insumo', on_delete=models.PROTECT, related_name='usos_em_culturas')
     quantidade_por_m2 = models.DecimalField(max_digits=10, decimal_places=4,
                                             validators=[MinValueValidator(Decimal('0.0001'))])
@@ -90,7 +82,7 @@ class CulturaInsumoPadrao(models.Model):
 
     class Meta:
         db_table = 'cultura_insumo_padrao'
-        ordering = ['-fase', 'id']  # plantio antes do manejo
+        ordering = ['-fase', 'id']
         constraints = [
             models.UniqueConstraint(fields=['cultura', 'insumo', 'fase'], name='insumo_unico_por_fase_da_cultura'),
         ]
@@ -106,8 +98,6 @@ class CulturaInsumoPadrao(models.Model):
 
 
 class UnidadeVenda(models.Model):
-    """Embalagem comercial da cultura: quanto da unidade base (kg ou unidade) vai em cada uma.
-    Ex.: bandeja 250 g = 0,25 kg; caixa com 12 pés = 12 un."""
     cultura = models.ForeignKey(Cultura, on_delete=models.CASCADE, related_name='unidades_venda')
     nome = models.CharField(max_length=60)
     quantidade_base = models.DecimalField(max_digits=10, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])

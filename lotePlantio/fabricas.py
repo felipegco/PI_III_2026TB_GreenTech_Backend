@@ -1,4 +1,3 @@
-"""Lotes prontos para testes: mesma estimativa do LoteService, sem baixar insumos nem auditar."""
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -19,8 +18,7 @@ def lote_de_teste(cultura, mesa, *, area_m2='1', data_plantio=None, status=LoteP
 
 
 def colheita_encerrada(cultura, mesa, data_plantio, colhido, *, area_m2='1', atraso=0, janela=0):
-    """Lote já colhido com a ordem realizada, como no histórico: colhido em uma ou duas datas."""
-    from colheita.models import Colheita, OrdemColheita  # colheita importa lotePlantio
+    from colheita.models import Colheita, OrdemColheita
 
     lote = lote_de_teste(cultura, mesa, area_m2=area_m2, data_plantio=data_plantio,
                          status=LotePlantio.StatusPlantio.COLHIDO)

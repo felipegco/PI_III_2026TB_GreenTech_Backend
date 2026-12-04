@@ -25,12 +25,12 @@ class DatasetSinteticoTests(SimpleTestCase):
         self.assertLess(y.mean(), 0.75)
 
     def test_regras_agronomicas(self):
-        self.assertEqual(regra_agronomica(25, 25, 70, 20, 0), 1)  # crítico irriga mesmo com chuva
-        self.assertEqual(regra_agronomica(35, 25, 70, 10, 0), 0)  # chuva prevista repõe
+        self.assertEqual(regra_agronomica(25, 25, 70, 20, 0), 1)
+        self.assertEqual(regra_agronomica(35, 25, 70, 10, 0), 0)
         self.assertEqual(regra_agronomica(35, 25, 70, 0, 0), 1)
-        self.assertEqual(regra_agronomica(55, 25, 70, 0, 1), 1)   # histerese: segue irrigando
+        self.assertEqual(regra_agronomica(55, 25, 70, 0, 1), 1)
         self.assertEqual(regra_agronomica(55, 25, 70, 0, 0), 0)
-        self.assertEqual(regra_agronomica(45, 34, 40, 0, 0), 1)   # calor e ar seco antecipam
+        self.assertEqual(regra_agronomica(45, 34, 40, 0, 0), 1)
         self.assertEqual(regra_agronomica(70, 35, 30, 0, 1), 0)
 
 
@@ -82,7 +82,6 @@ class ArvoreDeIrrigacaoTests(SimpleTestCase):
 
     def test_justificativa_so_tem_condicoes_que_decidem(self):
         d = self.prever(umidade_solo=22, temperatura=28, umidade_ar=60)
-        # Solo crítico decide sozinho: temperatura e ar não entram na explicação
         self.assertNotIn('temperatura', d.justificativa)
         self.assertNotIn('umidade do ar', d.justificativa)
         self.assertIn('lido 22,0 %', d.justificativa)

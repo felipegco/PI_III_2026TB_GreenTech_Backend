@@ -18,11 +18,6 @@ Tipo = MovimentacaoInsumo.Tipo
 
 
 class PrevisaoEstoqueView(APIView):
-    """
-    GET /api/estoque/previsao-prophet/ — quando cada insumo deve acabar, mais críticos primeiro.
-    ?recalcular=1 força um novo ajuste; ?limite=N devolve só os N mais críticos.
-    """
-
     def get(self, request):
         recalcular = request.query_params.get('recalcular') in ('1', 'true')
         limite = request.query_params.get('limite')
@@ -63,13 +58,8 @@ class InsumoViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
 
 
 class MovimentacaoInsumoViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    """
-    Histórico imutável. GET com ?insumo=&tipo=A,B&funcionario=&inicio=AAAA-MM-DD&fim=AAAA-MM-DD.
-    POST lança entrada, saída, perda ou ajuste manual; POST {id}/estornar/ desfaz um lançamento.
-    """
     queryset = MovimentacaoInsumo.objects.all()
     serializer_class = MovimentacaoInsumoSerializer
-    # Sem cargo de gestor, o funcionário só lança o que consumiu ou perdeu
     TIPOS_DE_QUALQUER_UM = (Tipo.SAIDA_MANUAL, Tipo.PERDA)
 
     def get_queryset(self):
@@ -106,7 +96,6 @@ class MovimentacaoInsumoViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelV
         else:
             movimento = estoque.registrar_saida(dados['insumo_id'], dados['quantidade'], tipo=tipo, **comum,
                                                 observacoes=dados.get('observacoes'))
-        # Saída de mistura vira uma movimentação por componente
         muitos = isinstance(movimento, list)
         return Response(self.get_serializer(movimento, many=muitos).data, status=status.HTTP_201_CREATED)
 

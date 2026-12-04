@@ -12,7 +12,6 @@ from .models import LotePlantio, ManejoExecucao, PerdaProducao, status_atual
 
 
 class LotePlantioSerializer(serializers.ModelSerializer):
-    """Leitura do lote de produção, com os campos calculados que a tela usa."""
     cultura_nome = serializers.CharField(source='cultura_id.nome_cultura', read_only=True)
     categoria = serializers.CharField(source='cultura_id.categoria', read_only=True)
     mesa = serializers.CharField(source='mesa_id.identificacao', read_only=True)
@@ -56,11 +55,9 @@ class LotePlantioSerializer(serializers.ModelSerializer):
         return max(0, min(100, round(decorrido * 100 / total)))
 
     def _previsao(self, lote):
-        # Calculada uma vez para a lista na view (contexto_de_lotes); só existe para lotes em cultivo
         return self.context.get('previsoes', {}).get(lote.pk)
 
     def get_expectativa_ajustada(self, lote):
-        """Total previsto para o lote: esperado pela ficha, menos as perdas do cultivo, vezes o aproveitamento."""
         p = self._previsao(lote)
         return p['total'] if p else None
 
@@ -87,7 +84,6 @@ class LotePlantioSerializer(serializers.ModelSerializer):
 
 
 class PlantioSerializer(serializers.Serializer):
-    """Entrada do plantio e da prévia."""
     cultura_id = serializers.PrimaryKeyRelatedField(queryset=Cultura.objects.all())
     mesa_id = serializers.PrimaryKeyRelatedField(queryset=Mesa.objects.select_related('estufa'))
     area_m2 = serializers.DecimalField(max_digits=8, decimal_places=2)
@@ -101,12 +97,10 @@ class PlantioSerializer(serializers.Serializer):
 
 
 class RegistrarPerdaSerializer(serializers.Serializer):
-    """Parcial: quantidade + unidade (KG ou UN = plantas). Total: total=true, sem quantidade."""
     motivo = serializers.ChoiceField(choices=PerdaProducao.Motivo.choices)
     descricao = serializers.CharField(required=False, allow_blank=True, default='', max_length=500)
     quantidade = serializers.DecimalField(max_digits=12, decimal_places=3, required=False)
     unidade = serializers.ChoiceField(choices=PerdaProducao.Unidade.choices, required=False)
-    # Parcial que zera o esperado encerra o lote: a pessoa precisa confirmar
     confirmar_encerramento = serializers.BooleanField(required=False, default=False)
     total = serializers.BooleanField(default=False)
     data = serializers.DateField(required=False)
@@ -161,7 +155,6 @@ class ManejoExecucaoSerializer(serializers.ModelSerializer):
 
 
 class AplicacaoSerializer(serializers.Serializer):
-    """Aplicação lançada pelo operador. Para confirmar um manejo previsto, mande item_padrao + data_prevista."""
     insumo = serializers.PrimaryKeyRelatedField(queryset=Insumo.objects.all())
     quantidade = serializers.DecimalField(max_digits=12, decimal_places=3)
     item_padrao = serializers.PrimaryKeyRelatedField(queryset=CulturaInsumoPadrao.objects.select_related('insumo'),

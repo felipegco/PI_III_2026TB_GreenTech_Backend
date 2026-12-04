@@ -4,12 +4,10 @@ import urllib.request
 
 from django.core.management.base import CommandError
 
-# Prefixo das observações gravadas pelos simuladores, para ficar visível em qualquer tela que as exiba
 PREFIXO_SIMULADO = '[SIMULADO]'
 
 
 def enviar_para_api(endpoint, api_key, payload):
-    """POST com a chave de API, como um microcontrolador faria. Devolve (status, corpo)."""
     requisicao = urllib.request.Request(
         endpoint,
         data=json.dumps(payload).encode(),

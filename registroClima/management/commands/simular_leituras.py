@@ -13,14 +13,11 @@ CENARIOS = ['normal', 'calor', 'frio', 'ar_seco', 'solo_seco', 'aleatorio']
 
 
 def faixa_da_mesa(mesa):
-    """Mesma faixa usada na geração de alertas, para o cenário normal não disparar alertas."""
     return faixa_e_origem_da_mesa(mesa)[0]
 
 
 def gerar_leitura(mesa_id, faixa, cenario, rng=random):
-    """Monta o payload de uma leitura no formato aceito por /api/clima/receber_dados_iot/."""
     if cenario == 'aleatorio':
-        # Na maior parte do tempo tudo normal; às vezes uma anomalia para gerar alertas
         cenario = rng.choices(['normal', 'calor', 'frio', 'ar_seco', 'solo_seco'], [80, 5, 5, 5, 5])[0]
 
     temp_min, temp_max = faixa['temp_min'], faixa['temp_max']

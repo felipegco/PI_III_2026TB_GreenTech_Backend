@@ -34,7 +34,6 @@ class Base:
         self.morango = Cultura.objects.create(nome_cultura='Morango', **FICHA)
         self.bandeja = UnidadeVenda.objects.create(cultura=self.morango, nome='Bandeja 250 g', quantidade_base='0.25',
                                                    padrao=True)
-        # 20 m² × 3,5 kg/m² = 70 kg esperados; 166 plantas (8,33/m²)
         self.lote = lote_de_teste(self.morango, self.mesa, area_m2='20', data_plantio=date.today() - timedelta(days=75))
 
     def ordem(self):
@@ -50,7 +49,7 @@ class OrdemColheitaTests(Base, TestCase):
         services.registrar_colheita(ordem, usuario=self.usuario, quantidade_colhida='30')
         services.registrar_colheita(ordem, usuario=self.usuario, quantidade_colhida='25.5')
         self.lote.refresh_from_db()
-        self.assertEqual(self.lote.status, Status.ATIVO)  # parcial não encerra
+        self.assertEqual(self.lote.status, Status.ATIVO)
         ordem = services.encerrar_ordem(ordem, usuario=self.usuario)
         self.assertEqual((ordem.colhido, ordem.perda, ordem.perda_pct), (Decimal('55.5'), Decimal('14.5'), Decimal('20.71')))
         self.lote.refresh_from_db()
@@ -63,7 +62,7 @@ class OrdemColheitaTests(Base, TestCase):
 
     def test_ordem_so_abre_quando_alguem_colhe(self):
         LotePlantio.objects.filter(pk=self.lote.pk).update(data_prevista_colheita=date.today())
-        self.assertFalse(OrdemColheita.objects.exists())  # chegar à data não abre nada sozinho
+        self.assertFalse(OrdemColheita.objects.exists())
         services.registrar_colheita(self.ordem(), usuario=self.usuario, quantidade_colhida='1')
         self.assertEqual(OrdemColheita.objects.get().lote, self.lote)
 
@@ -80,7 +79,7 @@ class OrdemColheitaTests(Base, TestCase):
                                                unidade_venda=self.bandeja)
         self.assertEqual(colheita.quantidade_unidades, Decimal('40.4'))
         self.assertEqual(self.produto(self.bandeja).saldo, 40)
-        self.assertEqual(self.produto().saldo, Decimal('0.1'))  # 0,1 kg não fecha uma bandeja
+        self.assertEqual(self.produto().saldo, Decimal('0.1'))
 
     def test_informar_bandejas_calcula_os_kg(self):
         colheita = services.registrar_colheita(self.ordem(), usuario=self.usuario, unidade_venda=self.bandeja,
@@ -136,13 +135,11 @@ class PerdaNoCultivoTests(Base, TestCase):
 
     def test_perda_em_plantas_converte_pela_producao_por_planta(self):
         perda = producao.registrar_perda(self.lote, quantidade='10', unidade='UN', motivo='DOENCA', usuario=self.usuario)
-        # 70 kg / 166 plantas = 0,4217 kg por planta
         self.assertEqual(perda.quantidade_base, Decimal('4.217'))
 
     def test_perdas_que_somam_tudo_encerram_o_lote_e_cancelam_a_ordem(self):
         ordem = self.ordem()
         producao.registrar_perda(self.lote, quantidade='50', unidade='KG', motivo='CLIMA', usuario=self.usuario)
-        # A segunda zera o esperado: só encerra o lote com a confirmação de quem registra
         with self.assertRaisesMessage(RegraDeNegocio, 'Confirme o encerramento'):
             producao.registrar_perda(self.lote, quantidade='30', unidade='KG', motivo='CLIMA', usuario=self.usuario)
         producao.registrar_perda(self.lote, quantidade='30', unidade='KG', motivo='CLIMA', usuario=self.usuario,
@@ -186,7 +183,7 @@ class RotasTests(Base, APITestCase):
     def test_perda_parcial_e_resumo_por_motivo(self):
         url = f'/api/lotes/{self.lote.pk}/registrar_perda/'
         self.assertEqual(self.client.post(url, {'motivo': 'PRAGA', 'quantidade': 2, 'unidade': 'KG'}).status_code, 200)
-        self.assertEqual(self.client.post(url, {'motivo': 'PRAGA'}).status_code, 400)  # sem quantidade nem total
+        self.assertEqual(self.client.post(url, {'motivo': 'PRAGA'}).status_code, 400)
         self.client.post(url, {'motivo': 'CLIMA', 'quantidade': 1, 'unidade': 'KG'})
         lote = self.client.get(f'/api/lotes/{self.lote.pk}/').data
         self.assertEqual(Decimal(lote['perda_acumulada']), Decimal('3'))
@@ -204,7 +201,7 @@ class RotasTests(Base, APITestCase):
         self.assertEqual(resposta.status_code, 200, resposta.data)
         self.assertEqual([u['nome'] for u in resposta.data['unidades_venda']], ['Caixa 2 kg'])
         self.bandeja.refresh_from_db()
-        self.assertFalse(self.bandeja.ativa)  # usada em colheita: some da ficha, fica no histórico
+        self.assertFalse(self.bandeja.ativa)
         dupla = self.client.patch(f'/api/cultura/{self.morango.pk}/', {'unidades_venda': [
             {'nome': 'A', 'quantidade_base': 1, 'padrao': True}, {'nome': 'B', 'quantidade_base': 2, 'padrao': True},
         ]}, format='json')

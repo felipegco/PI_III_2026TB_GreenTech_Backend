@@ -25,7 +25,6 @@ class BasePrevisao:
         return Insumo.objects.create(nome=nome, tipo='FE', unidade='kg', quantidade_atual=saldo,
                                      estoque_minimo=minimo)
 
-    # Histórico pronto para a previsão (sem passar pelo saldo): rótulo curto -> (tipo, sinal)
     TIPOS = {'Entrada': ('ENTRADA_MANUAL', 1), 'Saída': ('SAIDA_MANUAL', -1), 'Perda': ('PERDA', -1),
              'Ajuste': ('AJUSTE', 1)}
 
@@ -36,7 +35,6 @@ class BasePrevisao:
             quantidade=sinal * quantidade, data_movimentacao=timezone.now() - timedelta(days=dias_atras))
 
     def historico(self, insumo, dias, consumo_dia, compra):
-        """Compra no primeiro dia e consumo diário constante; deixa o saldo coerente com as movimentações."""
         self.mov(insumo, 'Entrada', compra, dias)
         for d in range(dias - 1, 0, -1):
             self.mov(insumo, 'Saída', consumo_dia, d)
@@ -75,7 +73,6 @@ class CalculoTests(BasePrevisao, TestCase):
         previsao = calcular(insumo)
         self.assertEqual(previsao.modelo, 'media_movel')
         self.assertIn('Histórico curto', previsao.observacao)
-        # 13 kg com 7 kg consumidos em 9 dias de série (o dia da compra e hoje não tiveram saída)
         self.assertEqual(previsao.dias_restantes, 17)
         self.assertEqual(previsao.data_esgotamento, self.hoje + timedelta(days=17))
 
@@ -84,7 +81,6 @@ class CalculoTests(BasePrevisao, TestCase):
         previsao = calcular(insumo)
         self.assertEqual(previsao.modelo, 'prophet')
         self.assertAlmostEqual(previsao.consumo_medio_diario, 0.5, delta=0.05)
-        # 20,5 kg a 0,5 kg/dia: cerca de 41 dias; o mínimo de 10 kg chega cerca de 20 dias antes
         self.assertAlmostEqual(previsao.dias_restantes, 41, delta=3)
         self.assertAlmostEqual(previsao.dias_restantes - previsao.dias_ate_minimo, 20, delta=2)
 
@@ -93,7 +89,7 @@ class CalculoTests(BasePrevisao, TestCase):
         crescente = self.insumo('Crescente')
         self.mov(crescente, 'Entrada', 100, 60)
         for d in range(59, 0, -1):
-            self.mov(crescente, 'Saída', round(0.5 + (59 - d) / 58, 3), d)  # de 0,5 a 1,5 kg/dia
+            self.mov(crescente, 'Saída', round(0.5 + (59 - d) / 58, 3), d)
         crescente.quantidade_atual = constante.quantidade_atual
         crescente.save()
         self.assertLess(calcular(crescente).dias_restantes, calcular(constante).dias_restantes)

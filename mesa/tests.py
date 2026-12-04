@@ -9,8 +9,6 @@ from mesa.models import Mesa
 
 
 class CapacidadeEstufaMesaTests(APITestCase):
-    """Soma da capacidade das mesas não pode ultrapassar a capacidade da estufa."""
-
     def setUp(self):
         user = get_user_model().objects.create_user(username='tester', password='x')
         user.groups.add(Group.objects.get_or_create(name='gerente')[0])
@@ -28,7 +26,7 @@ class CapacidadeEstufaMesaTests(APITestCase):
 
     def test_cria_mesas_ate_o_limite(self):
         self.assertEqual(self._criar_mesa('M1', 60).status_code, 201)
-        self.assertEqual(self._criar_mesa('M2', 40).status_code, 201)  # exatamente 100
+        self.assertEqual(self._criar_mesa('M2', 40).status_code, 201)
 
     def test_bloqueia_mesa_que_ultrapassa_a_capacidade(self):
         self._criar_mesa('M1', 60)

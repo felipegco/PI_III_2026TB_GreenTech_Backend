@@ -20,11 +20,6 @@ def filtrar_periodo(queryset, params, campo):
 
 
 class OrdemColheitaViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    """
-    Ordens de colheita. ?status=PENDENTE,REALIZADA &cultura= &lote= &inicio= &fim= (data prevista)
-    &ordering=prevista|-prevista|encerrada|-encerrada. POST {lote, data_prevista?} abre a ordem;
-    POST {id}/encerrar/ calcula a perda e fecha o lote; POST {id}/cancelar/ só sem colheitas.
-    """
     serializer_class = OrdemColheitaSerializer
     queryset = OrdemColheita.objects.all()
 
@@ -62,7 +57,6 @@ class OrdemColheitaViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSe
 
 
 class ColheitaViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
-    """Lançamentos de colheita (?lote=&cultura=&ordem=&inicio=&fim=). Sem edição nem exclusão."""
     serializer_class = ColheitaSerializer
     queryset = Colheita.objects.all()
 

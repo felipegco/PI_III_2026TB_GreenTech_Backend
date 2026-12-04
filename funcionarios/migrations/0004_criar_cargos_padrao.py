@@ -15,7 +15,6 @@ def remover_cargos(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('funcionarios', '0003_remove_funcionario_cargo'),
         ('auth', '0001_initial'),

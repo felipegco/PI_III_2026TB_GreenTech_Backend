@@ -14,7 +14,6 @@ class MesaViewSet(AuditoriaCadastroMixin, viewsets.ModelViewSet):
     serializer_class = MesaSerializer
     permission_classes = [IsAuthenticated, GestorEscreveTodosLeem]
 
-    # atomic: o select_for_update do serializer só tem efeito dentro de uma transação.
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         return super().create(request, *args, **kwargs)

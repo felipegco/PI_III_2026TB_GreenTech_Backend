@@ -5,8 +5,6 @@ from django.utils import timezone
 
 
 class LogAuditoria(models.Model):
-    """Registro imutável de um evento do sistema: quem fez, quando, em qual registro e o que mudou."""
-
     class Tipo(models.TextChoices):
         ENTRADA_NOTA = 'ENTRADA_NOTA', 'Entrada por nota fiscal'
         ENTRADA_MANUAL = 'ENTRADA_MANUAL', 'Entrada manual'

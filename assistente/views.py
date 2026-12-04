@@ -19,12 +19,6 @@ class PerguntaSerializer(serializers.Serializer):
 
 
 class ChatAssistenteView(APIView):
-    """
-    POST /api/ia/chat-assistant/ {mensagem, historico?: [{papel: usuario|assistente, texto}]}
-    → {mensagem, consultas}. Só consulta (rotas GET da própria API, com as permissões do cargo de quem pergunta).
-    503 quando o modelo de linguagem não está configurado ou não responde.
-    """
-
     def post(self, request):
         entrada = PerguntaSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
