@@ -1,6 +1,7 @@
 import random
 from datetime import timedelta
 from io import StringIO
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -50,6 +51,19 @@ class IngestaoIotTests(APITestCase):
         self.assertEqual(float(registro.luminosidade), 32000)
         # Sensor físico não envia o campo, então a leitura não é marcada como simulada
         self.assertFalse(registro.simulado)
+
+    def test_leitura_notifica_cada_observador_na_ordem(self):
+        from registroClima import views
+        from alerta.services import gerar_alertas
+        from registroClima.ia.servico import ao_receber_leitura
+        self.assertEqual(views.OBSERVADORES_DA_LEITURA, (gerar_alertas, ao_receber_leitura))
+        chamadas = []
+        observadores = (lambda leitura: chamadas.append(('alertas', leitura.pk)),
+                        lambda leitura: chamadas.append(('irrigacao', leitura.pk)))
+        with mock.patch.object(views, 'OBSERVADORES_DA_LEITURA', observadores):
+            self.assertEqual(self._enviar(leitura_valida(self.mesa)).status_code, 201)
+        leitura = RegistroClima.objects.get()
+        self.assertEqual(chamadas, [('alertas', leitura.pk), ('irrigacao', leitura.pk)])
 
     def test_recusa_chave_errada_ou_ausente(self):
         self.assertEqual(self._enviar(leitura_valida(self.mesa), chave='outra').status_code, 401)

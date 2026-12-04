@@ -2,11 +2,12 @@ from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase
-from rest_framework.test import APITestCase
+from django.test import SimpleTestCase, TestCase
+from rest_framework.test import APIClient, APITestCase
 
 from estoque.models import NotaFiscalImportada
 from estoque.nota_fiscal import NotaFiscalErro, chave as chave_nfe, danfe, nfe_xml
+from estoque.rascunho import RascunhoNotaBuilder
 from funcionarios.models import Funcionario
 from insumo.models import Insumo
 
@@ -185,3 +186,87 @@ class RotasNotaFiscalTests(APITestCase):
     def test_exige_login(self):
         self.client.force_authenticate(None)
         self.assertEqual(self.ler('nota.xml', xml_nfe()).status_code, 401)
+
+
+class RascunhoNotaBuilderTests(TestCase):
+    def setUp(self):
+        self.nitrato = Insumo.objects.create(nome='Nitrato de Cálcio', unidade='kg', tipo=Insumo.TipoInsumo.FERTILIZANTE)
+        self.muda = Insumo.objects.create(nome='Muda de alface crespa', unidade='un', tipo=Insumo.TipoInsumo.MUDA)
+        self.mistura = Insumo.objects.create(nome='Solução A', unidade='L', tipo=Insumo.TipoInsumo.MISTURA)
+
+    def nota(self, *itens, chave=None):
+        return {'origem': 'xml', 'chaveAcesso': chave, 'numero': '77', 'serie': '1', 'dataEmissao': '2026-12-01',
+                'fornecedor': 'Agro', 'cnpjFornecedor': '12345678000199', 'valorTotal': 10.0,
+                'itens': list(itens), 'avisos': ['aviso do leitor']}
+
+    def construir(self, nota):
+        return (RascunhoNotaBuilder().com_cabecalho(nota).com_itens(nota['itens'])
+                .sugerir_insumos().converter_embalagens().construir())
+
+    def test_sugere_insumo_cadastrado_e_converte_a_embalagem(self):
+        item = {'codigo': '1', 'descricao': 'NITRATO DE CALCIO GRANULADO SC 25KG', 'unidade': 'SC',
+                'quantidade': 4.0, 'valorUnitario': 2.5, 'valor': 10.0}
+        resposta = self.construir(self.nota(item)).para_resposta()
+        convertido = resposta['itens'][0]
+        self.assertEqual(convertido['descricao'], 'Nitrato de Cálcio')
+        self.assertEqual(convertido['descricaoNota'], 'NITRATO DE CALCIO GRANULADO SC 25KG')
+        self.assertEqual(convertido['insumoSugerido']['id'], self.nitrato.pk)
+        self.assertEqual((convertido['quantidade'], convertido['unidade']), (100.0, 'kg'))
+        self.assertEqual((convertido['quantidadeNota'], convertido['unidadeNota']), (4.0, 'SC'))
+        self.assertEqual((convertido['codigo'], convertido['valor'], convertido['tipo']), ('1', 10.0, 'insumo'))
+        self.assertEqual(resposta['avisos'][0], 'aviso do leitor')
+        self.assertEqual(len(resposta['avisos']), 3)
+        self.assertEqual(resposta['numero'], '77')
+
+    def test_muda_sugerida_vem_com_tipo_muda(self):
+        item = {'descricao': 'MUDA ALFACE CRESPA BANDEJA', 'unidade': 'UN', 'quantidade': 200.0}
+        convertido = self.construir(self.nota(item)).para_resposta()['itens'][0]
+        self.assertEqual(convertido['insumoSugerido']['id'], self.muda.pk)
+        self.assertEqual(convertido['tipo'], 'muda')
+        self.assertEqual(convertido['quantidade'], 200.0)
+        self.assertNotIn('quantidadeNota', convertido)
+
+    def test_sem_insumo_parecido_mantem_o_item_como_veio(self):
+        item = {'descricao': 'Fita gotejadora 16mm', 'unidade': 'M', 'quantidade': 300.0}
+        resposta = self.construir(self.nota(item)).para_resposta()
+        self.assertEqual(resposta['itens'][0], {**item, 'insumoSugerido': None})
+        self.assertEqual(resposta['avisos'], ['aviso do leitor'])
+
+    def test_mistura_nao_e_sugerida(self):
+        item = {'descricao': 'SOLUCAO A', 'unidade': 'L', 'quantidade': 5.0}
+        self.assertIsNone(self.construir(self.nota(item)).para_resposta()['itens'][0]['insumoSugerido'])
+
+    def test_etapas_podem_ser_puladas(self):
+        item = {'descricao': 'NITRATO DE CALCIO SC 25KG', 'unidade': 'SC', 'quantidade': 2.0}
+        nota = self.nota(item)
+        so_conversao = RascunhoNotaBuilder().com_cabecalho(nota).com_itens(nota['itens']).converter_embalagens()
+        convertido = so_conversao.construir().para_resposta()['itens'][0]
+        self.assertEqual((convertido['descricao'], convertido['quantidade'], convertido['insumoSugerido']),
+                         ('NITRATO DE CALCIO SC 25KG', 50.0, None))
+
+    def test_marca_nota_ja_importada(self):
+        nota = self.nota({'descricao': 'X', 'unidade': 'UN', 'quantidade': 1.0})
+        self.assertIsNone(self.construir(nota).ja_importada)
+        NotaFiscalImportada.objects.create(numero='77', serie='1', cnpj_fornecedor='12345678000199',
+                                           fornecedor='Agro', data_emissao='2026-12-01')
+        self.assertIsNotNone(self.construir(nota).ja_importada)
+
+    def test_rota_devolve_o_rascunho_e_a_confirmacao_entra_no_insumo_sugerido(self):
+        user = get_user_model().objects.create_user('estoquista', password='x')
+        Funcionario.objects.create(nome_completo='Rafael Souza', cpf='111', usuario=user)
+        self.client = APIClient()
+        self.client.force_authenticate(user)
+        xml = xml_nfe(itens=[('0001', 'NITRATO DE CALCIO GRANULADO SC 25KG', 'SC', '4.0000', '75.0000000000',
+                              '300.00')], total_produtos='300.00')
+        resposta = self.client.post(URL_LER, {'documento': SimpleUploadedFile('nota.xml', xml)}, format='multipart')
+        self.assertEqual(resposta.status_code, 200, resposta.data)
+        item = resposta.data['itens'][0]
+        self.assertEqual((item['descricao'], item['quantidade'], item['unidade']), ('Nitrato de Cálcio', 100.0, 'kg'))
+        payload = {k: resposta.data[k] for k in ('numero', 'serie', 'dataEmissao', 'fornecedor', 'cnpjFornecedor',
+                                                 'chaveAcesso', 'valorTotal', 'origem')}
+        payload['itens'] = [{'descricao': item['descricao'], 'quantidade': item['quantidade'],
+                             'unidade': item['unidade'], 'tipo': item['tipo']}]
+        self.assertEqual(self.client.post(URL_CONFIRMAR, payload, format='json').status_code, 201)
+        self.nitrato.refresh_from_db()
+        self.assertEqual(self.nitrato.quantidade_atual, 100)
+        self.assertEqual(Insumo.objects.count(), 3)

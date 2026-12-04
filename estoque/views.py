@@ -19,6 +19,7 @@ from .models import Estoque, MovimentoProduto, NotaFiscalImportada, ProdutoEstoq
 from .serializers import (EstoqueSerializer, MovimentoProdutoSerializer, ProdutoEstoqueSerializer,
                           SaidaProdutoSerializer)
 from .nota_fiscal import NotaFiscalErro, ler_nota
+from .rascunho import RascunhoNotaBuilder
 
 
 class EstoqueViewSet(viewsets.ReadOnlyModelViewSet):
@@ -93,12 +94,16 @@ class OcrNotaFiscalView(APIView):
             "avisos": ["..."]                      # o que o usuário deve conferir
         }
 
+    Cada item vem com "insumoSugerido" ({id, nome, unidade, similaridade} ou null). Com sugestão, a descrição
+    passa a ser o nome do insumo cadastrado e a original fica em "descricaoNota". Item em embalagem com
+    conteúdo na descrição ("SC 25 KG") é convertido para kg ou L e guarda "quantidadeNota" e "unidadeNota".
+
     - XML da NF-e: leitura exata.
     - PDF do DANFE: leitura pela posição das palavras; se a tabela de produtos não for
       reconhecida, cai para a leitura aproximada por regex.
     - 409 se a nota já foi importada; 422 se o arquivo não puder ser lido.
 
-    Não classifica os itens como insumo ou cultura: o usuário decide na tela de revisão (RF11).
+    A sugestão não grava nada: o usuário revisa e decide na tela antes de confirmar (RF11).
     """
     parser_classes = [MultiPartParser, FormParser]
 
@@ -115,12 +120,12 @@ class OcrNotaFiscalView(APIView):
         except NotaFiscalErro as exc:
             return Response({"error": str(exc)}, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
-        existente = NotaFiscalImportada.ja_importada(
-            nota['chaveAcesso'], nota['cnpjFornecedor'], nota['numero'], nota['serie'])
-        if existente:
-            return Response({"error": existente.mensagem_duplicada()}, status=status.HTTP_409_CONFLICT)
+        rascunho = (RascunhoNotaBuilder().com_cabecalho(nota).com_itens(nota['itens'])
+                    .sugerir_insumos().converter_embalagens().construir())
+        if rascunho.ja_importada:
+            return Response({"error": rascunho.ja_importada.mensagem_duplicada()}, status=status.HTTP_409_CONFLICT)
 
-        return Response(nota, status=status.HTTP_200_OK)
+        return Response(rascunho.para_resposta(), status=status.HTTP_200_OK)
 
 
 class ConfirmarLoteNfView(APIView):

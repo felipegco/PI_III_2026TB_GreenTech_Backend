@@ -23,6 +23,8 @@ LIMITE_DECISOES_MAXIMO = 200
 
 API_KEY_PREFIX = 'Api-Key '
 
+OBSERVADORES_DA_LEITURA = (gerar_alertas, ao_receber_leitura)
+
 # Permissão por API Key para evitar expiração de JWT nos microcontroladores.
 # A chave vem da variável de ambiente IOT_API_KEY; sem ela configurada, a ingestão fica bloqueada.
 class HasAPIKey(BasePermission):
@@ -39,10 +41,9 @@ class RegistroClimaViewSet(viewsets.ModelViewSet):
     serializer_class = RegistroClimaSerializer
 
     def perform_create(self, serializer):
-        # Toda leitura nova, manual ou dos sensores, passa pelos alertas e, com umidade do solo, pela IA da irrigação
         leitura = serializer.save()
-        gerar_alertas(leitura)
-        ao_receber_leitura(leitura)
+        for observador in OBSERVADORES_DA_LEITURA:
+            observador(leitura)
 
     @action(detail=False, methods=['get'])
     def ultimas(self, request):
