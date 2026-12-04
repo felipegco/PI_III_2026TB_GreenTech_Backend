@@ -176,6 +176,16 @@ POSTGRES_HOST=127.0.0.1
 POSTGRES_PORT=5432
 ```
 
+Opcionais (os valores abaixo são o padrão quando a variável não existe):
+
+```env
+DEBUG=False
+ALLOWED_HOSTS=localhost,127.0.0.1,[::1],backend
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+```
+
+Com `DEBUG=False` o `runserver` não serve o CSS do admin do Django; para usar o admin em desenvolvimento, coloque `DEBUG=True` no `.env`.
+
 > **Nunca versione o `.env`** — confirme que ele está no `.gitignore`.
 
 ### 5. Criar o banco de dados
