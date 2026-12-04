@@ -1,9 +1,7 @@
 import json
 from decimal import Decimal
 
-from django.urls import Resolver404, resolve
-from rest_framework.test import APIRequestFactory, force_authenticate
-
+from GrennTech_backend.consulta_interna import ConsultaNegada, consultar
 from cultura.models import Cultura
 from lotePlantio.models import LotePlantio
 
@@ -23,28 +21,6 @@ CAMPOS_DA_LEITURA = ('mesa_identificacao', 'data_registro', 'temperatura', 'umid
                      'co2', 'ph', 'simulado', 'avaliacao')
 CAMPOS_DA_ORDEM = ('lote_codigo', 'cultura_nome', 'mesa', 'status_nome', 'data_prevista', 'esperado',
                    'colhido_ate_agora', 'unidade', 'encerrada_em', 'perda_pct')
-
-
-class ConsultaNegada(Exception):
-    pass
-
-
-def consultar(usuario, caminho, **parametros):
-    parametros = {chave: valor for chave, valor in parametros.items() if valor not in (None, '')}
-    try:
-        rota = resolve(caminho)
-    except Resolver404:
-        raise ConsultaNegada(f'Rota {caminho} não existe.')
-    requisicao = APIRequestFactory().get(caminho, parametros)
-    force_authenticate(requisicao, user=usuario)
-    resposta = rota.func(requisicao, *rota.args, **rota.kwargs)
-    if resposta.status_code == 403:
-        raise ConsultaNegada('O cargo de quem perguntou não tem acesso a esta informação.')
-    if resposta.status_code >= 400:
-        dados = getattr(resposta, 'data', None) or {}
-        mensagem = dados.get('error') or dados.get('detail') if isinstance(dados, dict) else None
-        raise ConsultaNegada(str(mensagem or dados or f'Erro {resposta.status_code} na consulta.'))
-    return resposta.data
 
 
 def resumir(registros, campos):
